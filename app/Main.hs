@@ -102,8 +102,15 @@ export input k file ex = do
         let width = length input + 8
         in exportJSON d showCell (tmAlphabet qs as) (tmToSC tm) (-width, width)
              (take (k + 1) (SC.orbit (tmToSC tm) (configToSeq (initConfig tm input))))
+             `withField` ("tm", exportTM show pure qs as 3 tm
+                                  (take (k + 1) (run tm (initConfig tm input))))
       SCExample d sc alphabet parse cells ->
         exportJSON d pure alphabet sc cells (take (k + 1) (SC.orbit sc (parse input)))
+
+-- | Add a field to a JSON object.
+withField :: JSON -> (String, JSON) -> JSON
+withField (JObj kv) f = JObj (kv ++ [f])
+withField j _         = j
 
 -- | Cells of a Turing machine's shift computer: states in angle brackets.
 showCell :: Either Int Char -> String

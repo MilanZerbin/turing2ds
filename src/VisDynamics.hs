@@ -28,6 +28,7 @@ module VisDynamics
   , blocks
   , applyBlocks
   , exportJSON
+  , exportTM
   ) where
 
 import Data.List (elemIndex, find)
@@ -37,6 +38,7 @@ import Json
 import ShiftDynamics (SC (..))
 import qualified ShiftDynamics as SC
 import Tape
+import TuringMachines (Config (..), TM (..), moveOffset)
 
 -- | An axis-parallel rectangle: lower-left corner, width and height.
 data Rect = Rect { rx, ry, rw, rh :: Double }
@@ -112,8 +114,9 @@ applyBlocks b bs (x, y) = do
     inside (Rect x0 y0 w h) = within x0 w x && within y0 h y
     within a len v = a - 1e-9 * len <= v && v <= a + len + 1e-9 * len
 
--- | Everything the viewer needs: the alphabet, the blocks of the map and an
--- orbit (each sequence shown as text and as a point).
+-- | Everything the viewer needs: the alphabet, the rules of the shift
+-- computer, the blocks of the map and an orbit (each sequence shown as text
+-- and as a point).
 exportJSON :: Eq a
            => String          -- ^ title
            -> (a -> String)   -- ^ how to show a letter
@@ -127,11 +130,20 @@ exportJSON title sh alphabet sc (from, to) orb = JObj
   , ("base",     JNum (base alphabet))
   , ("alphabet", JArr (map (JStr . sh) alphabet))
   , ("window",   JArr [JInt (lo sc), JInt (hi sc)])
+  , ("rules",    JArr (map jRule rules))
   , ("cells",    JArr [JInt from, JInt to])
   , ("blocks",   JArr (map jBlock (blocks alphabet sc)))
   , ("orbit",    JArr (map jSeq orb))
   ]
   where
+    -- Every window word on which the shift computer does something.
+    rules = [ (w, rewriteG sc w, shiftF sc w)
+            | w <- sequence (replicate (hi sc - lo sc + 1) alphabet)
+            , shiftF sc w /= 0 || rewriteG sc w /= w ]
+    jRule (w, g, f) = JObj
+      [ ("word",  JArr (map (JStr . sh) w))
+      , ("write", JArr (map (JStr . sh) g))
+      , ("shift", JInt f) ]
     jRect (Rect x y w h) = JArr (map JNum [x, y, w, h])
     jBlock bl = JObj
       [ ("word",     JArr (map (JStr . sh) (word bl)))
@@ -144,3 +156,39 @@ exportJSON title sh alphabet sc (from, to) orb = JObj
     jSeq s = let (x, y) = encode alphabet s
              in JObj [ ("cells", JArr [JStr (sh (cell i s)) | i <- [from .. to]])
                      , ("point", JArr [JNum x, JNum y]) ]
+
+-- | A Turing machine and one of its runs, for the viewer.  The run is a list
+-- of configurations as returned by 'TuringMachines.run'.  There the head is
+-- always at position 0 of the tape; here we follow the head instead, so that
+-- the tape stays put and the head moves.  Cells are numbered from the start
+-- position of the head.
+exportTM :: Eq a
+         => (q -> String)  -- ^ how to show a state
+         -> (a -> String)  -- ^ how to show a symbol
+         -> [q]            -- ^ states
+         -> [a]            -- ^ symbols
+         -> Int            -- ^ extra cells to show on each side
+         -> TM q a
+         -> [Config q a]   -- ^ the run
+         -> JSON
+exportTM shQ shA qs as margin tm cs = JObj
+  [ ("states",  JArr (map (JStr . shQ) qs))
+  , ("symbols", JArr (map (JStr . shA) as))
+  , ("blank",   JStr (shA (blankSym tm)))
+  , ("table",   JArr [ JObj [ ("state", JStr (shQ q)), ("read", JStr (shA a))
+                            , ("next", JStr (shQ q')), ("write", JStr (shA a'))
+                            , ("move", JStr (show m)) ]
+                     | q <- qs, a <- as, Just (q', a', m) <- [delta tm q a] ])
+  , ("cells",   JArr [JInt from, JInt to])
+  , ("run",     JArr (zipWith jConfig heads cs))
+  ]
+  where
+    heads = scanl (+) 0 (map (maybe 0 moveOffset . move) cs)
+    move (Config q t) = (\(_, _, m) -> m) <$> delta tm q (cell 0 t)
+    used (Config _ (Tape _ _ r)) = length r
+    from = minimum heads - margin
+    to   = maximum (zipWith (\h c -> h + used c) heads cs) + margin
+    jConfig h (Config q t) = JObj
+      [ ("state", JStr (shQ q))
+      , ("head",  JInt h)
+      , ("cells", JArr [JStr (shA (cell (i - h) t)) | i <- [from .. to]]) ]

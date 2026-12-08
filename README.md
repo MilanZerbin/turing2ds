@@ -38,10 +38,17 @@ All modules are in `src/`:
 Two more pieces sit on top of the library:
 
 - `app/Main.hs`: a command line tool that runs the examples and exports them.
-- `viewer/index.html`: a static page that animates an exported file.
-  - **Left:** the space-time diagram.
-  - **Right:** the unit square, showing the blocks, their images and the orbit
-    of the current sequence.
+- `viewer/index.html`: a static page that animates an exported file. Four
+  panels show the same step:
+  - **(a) Turing machine:** the tape with the moving head and the transition
+    table (only for examples that come from a Turing machine).
+  - **(b) Shift computer:** the sequence with its window, the rule applied in
+    this step, all rules and the space-time diagram.
+  - **(c) Orbit:** the Cantor set in the unit square (grey, up to some
+    depth) and the current point (red) with a fading trail of the last steps.
+  - **(d) The map f:** every block moves to its image. On the way its width is
+    scaled by `b^(-F t)` and its height by `b^(F t)`, so the area stays
+    constant. Blocks are coloured by the rule they follow.
 
 ### Cantor-square encoding
 
@@ -69,7 +76,9 @@ cabal run turing2ds -- export moore 0110.1011 40 moore.json
 ```
 
 Open `viewer/index.html` in a browser and load the JSON file. Some exported
-examples are in `viewer/examples/`. To explore in GHCi, run `cabal repl`.
+examples are in `viewer/examples/`; to pick them from the menu, serve the
+folder with `python3 -m http.server -d viewer` and open
+`localhost:8000/?file=examples/busybeaver.json`. Arrow keys step, space plays. To explore in GHCi, run `cabal repl`.
 
 ## Open points
 
@@ -77,8 +86,9 @@ examples are in `viewer/examples/`. To explore in GHCi, run `cabal repl`.
   state of Minsky's UTM are still missing; see Minsky, *Computation*, §14.8.
 - A reversible universal TM (e.g. Morita–Yamaguchi, 17 states, 5 symbols) still
   has to be added. Its shift computer is a bijection, as in Cardona et al.
-- The viewer only interpolates blocks linearly between domain and image. The
-  area-preserving isotopy of Cardona et al. (Prop. 6.1) is not drawn.
+- The viewer moves each block on a straight line from its domain to its image.
+  This keeps areas but is not the area-preserving isotopy of the whole disk
+  from Cardona et al. (Prop. 6.1): blocks may overlap on the way.
 
 ## Collaborators
 

@@ -1,13 +1,21 @@
 <!doctype html>
 <!--
   Viewer for files written by `turing2ds export`.  Open this file in a browser
-  and load a JSON file (button or drag and drop).  When served over HTTP,
+  and load a JSON file (button or drag and drop).  When served over HTTP (e.g.
+  `python3 -m http.server` in this folder), the example menu works and
   `index.html?file=examples/moore.json` loads a file directly.
 
-  Left:  the orbit of the shift computer, one row per step (space-time diagram).
-  Right: the unit square.  Coloured rectangles are the blocks of the piecewise
-         affine map, outlines their images; the dot is the current sequence.
-         The slider moves the blocks towards their images.
+  Four panels, all showing the same step:
+  (a) Turing machine: the tape with the head, and the transition table.
+      Only for examples that come from a Turing machine.
+  (b) Shift computer: the sequence with its window, the rule applied in this
+      step, all rules, and the space-time diagram.
+  (c) Orbit: the sequence as a point of the Cantor set in the unit square,
+      with the last few steps as a fading trail.
+  (d) The map f: every block of the piecewise affine map moves to its image.
+      On the way, its width is scaled by b^(-F t) and its height by b^(F t), so
+      every intermediate picture has the same area.  (The map itself jumps
+      from t = 0 to t = 1; the motion in between only illustrates it.)
 -->
 <html lang="en">
 <head>
@@ -17,35 +25,70 @@
 <style>
   :root {
     --bg: #fafaf8; --fg: #1d1d1b; --muted: #77756f; --line: #d8d6d0;
-    --panel: #ffffff; --accent: #c2410c; --cell0: #ffffff;
+    --panel: #ffffff; --accent: #d01c1c; --hl: #fff1c2; --cantor: #c9c7c1;
+    --cell0: #ffffff; --cell-l: 88%; --cell-s: 45%;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #161614; --fg: #ecebe6; --muted: #9a988f; --line: #3a3934;
-      --panel: #1f1f1c; --accent: #fb923c; --cell0: #2a2a26;
+      --panel: #1f1f1c; --accent: #ff4d4d; --hl: #4a3f1a; --cantor: #55534d;
+      --cell0: #262623; --cell-l: 30%; --cell-s: 35%;
     }
   }
   * { box-sizing: border-box; }
   body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
          font: 14px/1.4 system-ui, sans-serif; }
   h1 { font-size: 18px; margin: 0 0 4px; }
+  h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; text-transform: uppercase;
+       letter-spacing: .04em; color: var(--muted); }
   #meta { color: var(--muted); margin-bottom: 12px; }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
-  button, input[type=file] { font: inherit; }
-  button { padding: 4px 10px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 4px; cursor: pointer; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 12px; }
+  .controls.small { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+  button, select, input[type=file] { font: inherit; }
+  button, select { padding: 3px 10px; border: 1px solid var(--line); background: var(--panel);
+                   color: var(--fg); border-radius: 4px; cursor: pointer; }
   .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; }
-  #diagram { font: 12px/1 ui-monospace, monospace; border-collapse: collapse; }
-  #diagram td { padding: 2px 3px; text-align: center; border: 1px solid transparent; }
-  #diagram td.origin { border-left: 2px solid var(--fg); }
-  #diagram td.win { outline: 1px solid var(--accent); outline-offset: -1px; }
-  #diagram tr.current th { background: var(--accent); color: var(--bg); }
-  #diagram tr.current td { border-top: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
-  #diagram th { color: var(--muted); font-weight: normal; padding-right: 6px; text-align: right; }
-  svg { width: 100%; height: auto; display: block; }
-  #info { color: var(--muted); min-height: 1.4em; margin-top: 6px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; min-width: 0; }
+  .panel.wide { grid-column: 1 / -1; }
+  .scroll { overflow: auto; }
+  .mono { font: 12px/1 ui-monospace, monospace; }
+  .note { color: var(--muted); font-size: 13px; margin: 6px 0; min-height: 1.4em; }
+
+  /* tapes and sequences */
+  .strip { position: relative; padding: 26px 0 4px; overflow-x: auto; }
+  .row { display: flex; width: max-content; }
+  .cell { width: var(--cw); height: 26px; flex: none; display: grid; place-items: center;
+          border: 1px solid var(--line); margin-left: -1px; font: 12px ui-monospace, monospace; }
+  .head { position: absolute; top: 2px; width: var(--cw); text-align: center; transition: left .25s ease;
+          font: 600 12px ui-monospace, monospace; color: var(--accent); pointer-events: none; }
+  .head::after { content: "▼"; display: block; line-height: 1; }
+  .headbox { position: absolute; top: 25px; height: 28px; width: calc(var(--cw) + 1px);
+             border: 2px solid var(--accent); transition: left .25s ease; pointer-events: none; }
+  .window { position: absolute; top: 22px; height: 34px; border: 2px solid var(--accent);
+            border-radius: 3px; pointer-events: none; }
+  .origin { position: absolute; top: 4px; font-size: 11px; color: var(--muted); pointer-events: none; }
+
+  table.tt { border-collapse: collapse; font: 12px ui-monospace, monospace; margin-top: 8px; }
+  table.tt td, table.tt th { border: 1px solid var(--line); padding: 3px 7px; text-align: center; }
+  table.tt th { color: var(--muted); font-weight: normal; }
+  table.tt td.on, .rule.on, #diagram tr.on th { background: var(--hl); }
+  #rules { max-height: 150px; margin-top: 6px; }
+  .rule { display: flex; gap: 8px; align-items: center; padding: 1px 4px; white-space: pre; }
+  .swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+  #active { font: 13px ui-monospace, monospace; margin-top: 8px; }
+
+  #diagram { border-collapse: collapse; }
+  #diagramBox { max-height: 220px; margin-top: 8px; border-top: 1px solid var(--line); }
+  #diagram td { padding: 2px 3px; text-align: center; min-width: 14px; }
+  #diagram td.o { border-left: 2px solid var(--fg); }
+  #diagram td.w { box-shadow: inset 0 0 0 1px var(--accent); }
+  #diagram th { color: var(--muted); font-weight: normal; padding: 0 6px; text-align: right; cursor: pointer; }
+
+  canvas { width: 100%; aspect-ratio: 1; display: block; }
   #drop { border: 2px dashed var(--line); border-radius: 6px; padding: 24px; text-align: center; color: var(--muted); }
+  label { white-space: nowrap; }
+  input[type=range] { vertical-align: middle; width: 110px; }
 </style>
 </head>
 <body>
@@ -54,148 +97,491 @@
 
 <div class="controls">
   <input type="file" id="file" accept=".json">
+  <select id="examples">
+    <option value="">example…</option>
+    <option>busybeaver</option><option>increment</option><option>minsky</option>
+    <option>moore</option><option>and</option>
+  </select>
+  <button id="first" title="first step">⏮</button>
   <button id="prev">◀ step</button>
   <button id="play">▶ play</button>
   <button id="next">step ▶</button>
-  <span>step <b id="stepno">0</b></span>
-  <label>blocks → images <input type="range" id="morph" min="0" max="1" step="0.01" value="0"></label>
-  <label><input type="checkbox" id="hideId" checked> hide identity blocks</label>
+  <span>step <b id="stepno">0</b> / <span id="steps">0</span></span>
+  <label>speed <input type="range" id="speed" min="100" max="1500" step="50" value="600"></label>
 </div>
 
 <div id="drop">Drop a JSON file here</div>
 <div class="grid" id="main" hidden>
-  <div class="panel"><table id="diagram"></table></div>
-  <div class="panel">
-    <svg id="square" viewBox="-0.02 -0.02 1.04 1.04"></svg>
-    <div id="info"></div>
-  </div>
+  <section class="panel" id="tmPanel">
+    <h2>(a) Turing machine</h2>
+    <div class="strip" id="tmStrip"><div class="row" id="tmRow"></div>
+      <div class="headbox" id="tmBox"></div><div class="head" id="tmHead"></div></div>
+    <div class="note" id="tmNote"></div>
+    <div class="scroll"><table class="tt" id="tmTable"></table></div>
+  </section>
+
+  <section class="panel" id="scPanel">
+    <h2>(b) Shift computer</h2>
+    <div class="strip" id="scStrip"><div class="row" id="scRow"></div>
+      <div class="window" id="scWin"></div><div class="origin" id="scOrigin">0</div></div>
+    <div id="active"></div>
+    <div class="scroll mono" id="rules"></div>
+    <div class="scroll" id="diagramBox"><table id="diagram" class="mono"></table></div>
+  </section>
+
+  <section class="panel">
+    <h2>(c) Orbit on the Cantor square</h2>
+    <canvas id="orbit"></canvas>
+    <div class="controls small">
+      <label>Cantor depth <input type="range" id="depth" min="1" max="7" value="4"></label>
+      <label>trail <input type="range" id="trail" min="0" max="30" value="6"></label>
+    </div>
+    <div class="note" id="orbitNote"></div>
+  </section>
+
+  <section class="panel">
+    <h2>(d) The map f on the Cantor square</h2>
+    <canvas id="map"></canvas>
+    <div class="controls small">
+      <button id="mapPlay">❚❚ pause</button>
+      <label>t <input type="range" id="mapT" min="0" max="1" step="0.005" value="0"></label>
+      <label><input type="checkbox" id="hideId"> hide fixed blocks</label>
+    </div>
+    <div class="note" id="mapNote">Hover over a block.</div>
+  </section>
 </div>
 
 <script>
 "use strict";
-const NS = "http://www.w3.org/2000/svg";
+const $ = id => document.getElementById(id);
 let data = null, current = 0, timer = null;
 
-function el(tag, attrs, parent) {
-  const e = document.createElementNS(NS, tag);
-  for (const k in attrs) e.setAttribute(k, attrs[k]);
-  if (parent) parent.appendChild(e);
-  return e;
+// ---------------------------------------------------------------------------
+// Colours
+
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const PALETTE = [210, 25, 135, 280, 50, 330, 175, 95, 0, 245];  // hues for rules
+
+// Letter -> background colour.  The blank is plain, the others get evenly
+// spaced hues.
+function letterColour(letter, alphabet, blank) {
+  if (letter === blank) return "var(--cell0)";
+  const i = alphabet.filter(a => a !== blank).indexOf(letter), n = alphabet.length - 1;
+  return `hsl(${Math.round(360 * i / Math.max(1, n))} var(--cell-s) var(--cell-l))`;
 }
 
-// Letter -> colour, evenly spaced hues; the first letter is the background.
-function letterColour(i, n) {
-  return i === 0 ? "var(--cell0)" : `hsl(${Math.round(360 * (i - 1) / Math.max(1, n - 1))} 65% 60%)`;
+// The most frequent letter of a word: the blank of a sequence.
+function mostFrequent(word) {
+  const count = new Map();
+  for (const a of word) count.set(a, (count.get(a) || 0) + 1);
+  return [...count].sort((p, q) => q[1] - p[1])[0][0];
 }
+const ruleColour = (k, alpha = 1) => `hsl(${PALETTE[k % PALETTE.length]} 70% 50% / ${alpha})`;
 
-// The square: y grows upwards, so flip the SVG's y axis.
-const flipY = (y, h) => 1 - y - h;
+// ---------------------------------------------------------------------------
+// Loading
 
 function load(json) {
   data = json;
-  current = 0;
-  document.getElementById("title").textContent = data.title;
-  const real = data.blocks.filter(b => !b.identity).length;
-  document.getElementById("meta").textContent =
-    `alphabet {${data.alphabet.join(", ")}}, base ${data.base}, window ${data.window[0]}..${data.window[1]}, ` +
-    `${data.blocks.length} blocks (${real} non-identity), ${data.orbit.length} steps`;
-  document.getElementById("drop").hidden = true;
-  document.getElementById("main").hidden = false;
-  drawDiagram();
-  drawSquare();
+  data.blank = mostFrequent(data.orbit[0].cells);
+  const n = data.alphabet.length;
+  data.ruleIndex = new Map(data.rules.map((r, k) => [r.word.join(" "), k]));
+  // The rule each block follows: its word restricted to the window lo..hi.
+  for (const b of data.blocks) {
+    const w = b.word.slice(data.window[0] - b.from, data.window[1] - b.from + 1).join(" ");
+    b.rule = data.ruleIndex.has(w) ? data.ruleIndex.get(w) : -1;
+  }
+  $("title").textContent = data.title;
+  $("meta").textContent =
+    `alphabet {${data.alphabet.join(", ")}}, ${n} letters, base b = ${data.base}, ` +
+    `window ${data.window[0]}..${data.window[1]}, ${data.rules.length} rules, ` +
+    `${data.blocks.length} blocks, ${data.orbit.length - 1} steps`;
+  $("steps").textContent = data.orbit.length - 1;
+  $("drop").hidden = true;
+  $("main").hidden = false;
+  $("tmPanel").hidden = !data.tm;
+  $("scPanel").classList.toggle("wide", !data.tm);
+  if (data.tm) buildTM();
+  buildSC();
+  cantorCache.clear();
+  resize();
   show(0);
 }
 
-function drawDiagram() {
-  const table = document.getElementById("diagram");
+// ---------------------------------------------------------------------------
+// (a) Turing machine
+
+const cellWidth = labels => Math.max(22, 8 * Math.max(...labels.map(s => s.length)) + 10);
+
+function buildTM() {
+  const tm = data.tm;
+  $("tmStrip").style.setProperty("--cw", cellWidth(tm.symbols) + "px");
+  const table = $("tmTable");
+  table.innerHTML = "<tr><th></th>" + tm.symbols.map(a => `<th>read ${a}</th>`).join("") + "</tr>";
+  tm.cellOf = new Map();
+  for (const q of tm.states) {
+    const tr = table.insertRow();
+    tr.innerHTML = `<th>q${q}</th>`;
+    for (const a of tm.symbols) {
+      const td = tr.insertCell();
+      const e = tm.table.find(e => e.state === q && e.read === a);
+      td.textContent = e ? `${e.write} ${e.move} q${e.next}` : "halt";
+      if (!e) td.style.color = "var(--muted)";
+      tm.cellOf.set(q + "\u0000" + a, td);
+    }
+  }
+}
+
+function showTM(t) {
+  const tm = data.tm, k = Math.min(t, tm.run.length - 1), c = tm.run[k];
+  const cw = cellWidth(tm.symbols), [from] = tm.cells;
+  $("tmRow").innerHTML = c.cells.map(a =>
+    `<div class="cell" style="background:${letterColour(a, tm.symbols, tm.blank)}">${a}</div>`).join("");
+  const left = (c.head - from) * (cw - 1);
+  $("tmHead").style.left = left + "px";
+  $("tmBox").style.left = left - 1 + "px";
+  $("tmHead").textContent = "q" + c.state;
+  const read = c.cells[c.head - from];
+  tm.cellOf.forEach(td => td.classList.remove("on"));
+  const td = tm.cellOf.get(c.state + "\u0000" + read);
+  if (td) td.classList.add("on");
+  const e = tm.table.find(e => e.state === c.state && e.read === read);
+  $("tmNote").textContent = e
+    ? `state q${c.state} reads ${read}: write ${e.write}, move ${e.move}, go to q${e.next}`
+    : `state q${c.state} reads ${read}: halted after ${k} steps`;
+  scrollIntoViewX($("tmStrip"), left, cw);
+}
+
+// Keep a position of a horizontally scrolling strip visible.
+function scrollIntoViewX(box, left, width) {
+  if (left < box.scrollLeft || left + width > box.scrollLeft + box.clientWidth)
+    box.scrollLeft = left - box.clientWidth / 2;
+}
+
+// ---------------------------------------------------------------------------
+// (b) Shift computer
+
+function buildSC() {
+  const cw = cellWidth(data.alphabet), [from] = data.cells, [lo, hi] = data.window;
+  const strip = $("scStrip");
+  strip.style.setProperty("--cw", cw + "px");
+  $("scWin").style.left = (lo - from) * (cw - 1) - 2 + "px";
+  $("scWin").style.width = (hi - lo + 1) * (cw - 1) + 5 + "px";
+  $("scOrigin").style.left = (0 - from) * (cw - 1) + 2 + "px";
+
+  $("rules").innerHTML = data.rules.map((r, k) =>
+    `<div class="rule" data-k="${k}"><span class="swatch" style="background:${ruleColour(k)}"></span>` +
+    `${r.word.join(" ")}  →  ${r.write.join(" ")}   shift ${r.shift > 0 ? "+" : ""}${r.shift}</div>`).join("");
+
+  const table = $("diagram");
   table.innerHTML = "";
-  const [from] = data.cells, n = data.alphabet.length;
   data.orbit.forEach((s, t) => {
     const tr = table.insertRow();
     tr.innerHTML = `<th>${t}</th>`;
     s.cells.forEach((c, i) => {
-      const td = tr.insertCell();
-      const pos = from + i;
+      const td = tr.insertCell(), pos = from + i;
       td.textContent = c;
-      td.style.background = letterColour(data.alphabet.indexOf(c), n);
-      if (pos === 0) td.classList.add("origin");
-      if (pos >= data.window[0] && pos <= data.window[1]) td.classList.add("win");
+      td.style.background = letterColour(c, data.alphabet, data.blank);
+      if (pos === 0) td.classList.add("o");
+      if (pos >= lo && pos <= hi) td.classList.add("w");
     });
     tr.onclick = () => show(t);
   });
 }
 
-let blockEls = [];
-function drawSquare() {
-  const svg = document.getElementById("square");
-  svg.innerHTML = "";
-  el("rect", { x: 0, y: 0, width: 1, height: 1, fill: "none", stroke: "var(--line)", "stroke-width": 0.003 }, svg);
-  const hide = document.getElementById("hideId").checked;
-  const shown = data.blocks.filter(b => !(hide && b.identity));
-  blockEls = shown.map((b, k) => {
-    const colour = b.identity ? "var(--line)" : `hsl(${Math.round(360 * k / shown.length)} 60% 55%)`;
-    const [ix, iy, iw, ih] = b.image;
-    el("rect", { x: ix, y: flipY(iy, ih), width: iw, height: ih, fill: "none",
-                 stroke: colour, "stroke-width": 0.002 }, svg);
-    const r = el("rect", { fill: colour, "fill-opacity": 0.6 }, svg);
-    r.onmouseenter = () => {
-      document.getElementById("info").textContent =
-        `cells ${b.from}..${b.from + b.word.length - 1} = ${b.word.join(" ")}, shift ${b.shift}` +
-        (b.identity ? " (identity)" : "");
-    };
-    return { b, r };
-  });
-  el("polyline", { id: "trail", fill: "none", stroke: "var(--accent)", "stroke-width": 0.002, "stroke-opacity": 0.6 }, svg);
-  el("circle", { id: "dot", r: 0.012, fill: "var(--accent)" }, svg);
-  morph();
+// The window word of step t and the rule it uses (index, or -1).
+function ruleAt(t) {
+  const [from] = data.cells, [lo, hi] = data.window;
+  const w = data.orbit[t].cells.slice(lo - from, hi - from + 1).join(" ");
+  return [w, data.ruleIndex.has(w) ? data.ruleIndex.get(w) : -1];
 }
 
-// Interpolate each block between its domain (t = 0) and its image (t = 1).
-// (Only an illustration; the actual map jumps from domain to image.)
-function morph() {
-  const t = +document.getElementById("morph").value;
-  for (const { b, r } of blockEls) {
-    const [x, y, w, h] = b.domain.map((d, i) => (1 - t) * d + t * b.image[i]);
-    r.setAttribute("x", x); r.setAttribute("y", flipY(y, h));
-    r.setAttribute("width", w); r.setAttribute("height", h);
+function showSC(t, previous) {
+  const cw = cellWidth(data.alphabet), [from] = data.cells;
+  const row = $("scRow");
+  row.innerHTML = data.orbit[t].cells.map(c =>
+    `<div class="cell" style="background:${letterColour(c, data.alphabet, data.blank)}">${c}</div>`).join("");
+  // After one step forward, slide the new sequence in by the shift F of the
+  // rule just applied: the new position 0 is the old position F.
+  if (previous === t - 1) {
+    const k = ruleAt(previous)[1], f = k < 0 ? 0 : data.rules[k].shift;
+    if (f) row.animate([{ transform: `translateX(${f * (cw - 1)}px)` }, { transform: "none" }],
+                       { duration: 250, easing: "ease-out" });
+  }
+  const [w, k] = ruleAt(t);
+  $("active").innerHTML = k < 0
+    ? `window <b>${w}</b>: no rule applies, this is a fixed point`
+    : `window <b>${w}</b> → <b>${data.rules[k].write.join(" ")}</b>, shift ${data.rules[k].shift}`;
+  for (const el of $("rules").children) el.classList.toggle("on", +el.dataset.k === k);
+  if (k >= 0) scrollWithin($("rules"), $("rules").children[k]);
+  const rows = $("diagram").rows;
+  for (let i = 0; i < rows.length; i++) rows[i].classList.toggle("on", i === t);
+  scrollWithin($("diagramBox"), rows[t]);
+  scrollIntoViewX($("scStrip"), (0 - from) * (cw - 1), cw);
+}
+
+// Scroll a box vertically (only the box, not the page) so that a child is visible.
+function scrollWithin(box, child) {
+  const top = child.offsetTop - box.offsetTop;
+  if (top < box.scrollTop || top + child.offsetHeight > box.scrollTop + box.clientHeight)
+    box.scrollTop = top - box.clientHeight / 2;
+}
+
+// ---------------------------------------------------------------------------
+// The Cantor set.  With n letters and base b = 2n-1, level k consists of the
+// n^k intervals of length b^-k whose first k digits (base b) are even.  The
+// square Cantor set is the product, so we draw it as vertical stripes
+// intersected with horizontal stripes.
+
+function cantorIntervals(depth) {
+  if (!data.intervals) data.intervals = [];
+  if (data.intervals[depth]) return data.intervals[depth];
+  const n = data.alphabet.length, b = data.base;
+  let iv = [[0, 1]];
+  for (let d = 0; d < depth; d++)
+    iv = iv.flatMap(([a, w]) => Array.from({ length: n }, (_, k) => [a + 2 * k * w / b, w / b]));
+  return (data.intervals[depth] = iv);
+}
+
+// The deepest level (at most `max`) whose intervals are still `min` pixels
+// long, when the unit interval is `px` pixels long.
+function usefulDepth(px, max, min = 0.5) {
+  const n = data.alphabet.length, b = data.base;
+  let d = 0;
+  while (d < max && px / b ** (d + 1) >= min && n ** (d + 1) <= 20000) d++;
+  return d;
+}
+
+const cantorCache = new Map();
+// A square canvas of px pixels showing the Cantor set in a colour: the
+// product of level dx in x and level dy in y.
+function cantor(px, dx, dy, colour) {
+  const key = `${px} ${dx} ${dy} ${colour}`;
+  if (cantorCache.has(key)) return cantorCache.get(key);
+  const make = (vertical, depth) => {
+    const c = document.createElement("canvas");
+    c.width = c.height = px;
+    const g = c.getContext("2d");
+    g.fillStyle = colour;
+    for (const [a, w] of cantorIntervals(depth))
+      vertical ? g.fillRect(a * px, 0, w * px, px) : g.fillRect(0, a * px, px, w * px);
+    return c;
+  };
+  const c = make(true, dx), g = c.getContext("2d");
+  g.globalCompositeOperation = "destination-in";
+  g.drawImage(make(false, dy), 0, 0);
+  cantorCache.set(key, c);
+  return c;
+}
+
+// ---------------------------------------------------------------------------
+// Canvas helpers.  The unit square, y upwards, with a small margin.
+
+function setupCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1, size = cv.clientWidth;
+  cv.width = cv.height = Math.round(size * dpr);
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const pad = 6, S = size - 2 * pad;
+  return { g, size, S, pad, dpr,
+           X: x => pad + x * S, Y: y => pad + (1 - y) * S,
+           // canvas pixel -> unit square
+           inv: (px, py) => [(px - pad) / S, 1 - (py - pad) / S] };
+}
+
+let orbitView, mapView;
+function resize() {
+  if (!data) return;
+  orbitView = setupCanvas($("orbit"));
+  mapView = setupCanvas($("map"));
+}
+
+function frame(v) {
+  const { g, size, X, Y, S } = v;
+  g.clearRect(0, 0, size, size);
+  g.strokeStyle = css("--line");
+  g.lineWidth = 1;
+  g.strokeRect(X(0), Y(1), S, S);
+}
+
+function dot(v, [x, y], r, colour) {
+  v.g.fillStyle = colour;
+  v.g.beginPath();
+  v.g.arc(v.X(x), v.Y(y), r, 0, 2 * Math.PI);
+  v.g.fill();
+}
+
+// ---------------------------------------------------------------------------
+// (c) Orbit
+
+let stepStart = 0;  // time of the last step, for the moving point
+
+function drawOrbit(now) {
+  const v = orbitView, { g, X, Y, S, dpr } = v;
+  frame(v);
+  const px = Math.round(S * dpr), depth = usefulDepth(px, +$("depth").value);
+  g.drawImage(cantor(px, depth, depth, css("--cantor")), X(0), Y(1), S, S);
+
+  const accent = css("--accent"), K = +$("trail").value;
+  const pts = data.orbit.slice(Math.max(0, current - K), current + 1).map(s => s.point);
+  // While moving, the newest segment grows from the previous point.
+  const p = timer ? Math.min(1, (now - stepStart) / 300) : 1;
+  const lerp = (a, b) => [a[0] + p * (b[0] - a[0]), a[1] + p * (b[1] - a[1])];
+  const head = pts.length > 1 ? lerp(pts[pts.length - 2], pts[pts.length - 1]) : pts[0];
+
+  g.strokeStyle = accent;
+  g.lineWidth = 1.5;
+  for (let i = 1; i < pts.length; i++) {
+    const end = i === pts.length - 1 ? head : pts[i];
+    g.globalAlpha = i / pts.length;            // older segments fade out
+    g.beginPath();
+    g.moveTo(X(pts[i - 1][0]), Y(pts[i - 1][1]));
+    g.lineTo(X(end[0]), Y(end[1]));
+    g.stroke();
+    dot(v, pts[i - 1], 2.5, accent);
+  }
+  g.globalAlpha = 1;
+  dot(v, head, 5, accent);
+  $("orbitNote").textContent =
+    `point (${pts[pts.length - 1].map(z => z.toFixed(6)).join(", ")}), Cantor set to level ${depth}`;
+}
+
+// ---------------------------------------------------------------------------
+// (d) The map f
+
+let mapAnimating = true, mapPhase = 0, lastNow = 0;
+
+// Smooth back-and-forth: rest at the domain, move, rest at the image, move back.
+function mapTime(phase) {
+  const s = phase % 1, ease = u => u * u * (3 - 2 * u);
+  if (s < 0.15) return 0;
+  if (s < 0.5) return ease((s - 0.15) / 0.35);
+  if (s < 0.65) return 1;
+  return 1 - ease((s - 0.65) / 0.35);
+}
+
+// The rectangle of a block at time t.  The centre moves on a straight line;
+// width and height change geometrically, so their product stays constant.
+function blockAt(b, t) {
+  const [x0, y0, w0, h0] = b.domain, [x1, y1, w1, h1] = b.image;
+  const w = w0 * (w1 / w0) ** t, h = h0 * (h1 / h0) ** t;
+  const cx = (1 - t) * (x0 + w0 / 2) + t * (x1 + w1 / 2), cy = (1 - t) * (y0 + h0 / 2) + t * (y1 + h1 / 2);
+  return [cx - w / 2, cy - h / 2, w, h];
+}
+
+const inside = ([x, y], [rx, ry, rw, rh]) =>
+  x >= rx - 1e-9 && x <= rx + rw + 1e-9 && y >= ry - 1e-9 && y <= ry + rh + 1e-9;
+
+function drawMap(t) {
+  const v = mapView, { g, X, Y } = v;
+  frame(v);
+  // The inside of a block is an affine copy of the whole Cantor square, so
+  // we draw the same pattern into every block, as deep as the block's size
+  // on screen allows in each direction.
+  const hide = $("hideId").checked;
+  const draw = (b, colour) => {
+    const [x, y, w, h] = blockAt(b, t);
+    const dx = usefulDepth(w * v.S, 3, 3), dy = usefulDepth(h * v.S, 3, 3);
+    g.drawImage(cantor(256, dx, dy, colour), X(x), Y(y + h), w * v.S, h * v.S);
+  };
+  const grey = css("--cantor");
+  if (!hide) for (const b of data.blocks) if (b.identity) draw(b, grey);
+  for (const b of data.blocks) if (!b.identity) {
+    const [x, y, w, h] = blockAt(b, t);
+    g.fillStyle = ruleColour(Math.max(0, b.rule), 0.18);   // keeps tiny blocks visible
+    g.fillRect(X(x), Y(y + h), w * v.S, h * v.S);
+    draw(b, ruleColour(Math.max(0, b.rule)));
+  }
+  // The current point rides along with its block.
+  const p = data.orbit[current].point, b = data.blocks.find(b => inside(p, b.domain));
+  if (b) {
+    const [x, y, w, h] = blockAt(b, t), [dx, dy, dw, dh] = b.domain;
+    dot(v, [x + (p[0] - dx) / dw * w, y + (p[1] - dy) / dh * h], 4, css("--accent"));
   }
 }
 
+// Hovering: describe the block under the mouse.
+$("map").onmousemove = e => {
+  if (!data) return;
+  const r = e.target.getBoundingClientRect(), t = +$("mapT").value;
+  const q = mapView.inv(e.clientX - r.left, e.clientY - r.top);
+  const hits = data.blocks.filter(b => !b.identity && inside(q, blockAt(b, t)));
+  const b = hits[0] || data.blocks.find(b => inside(q, blockAt(b, t)));
+  $("mapNote").textContent = !b ? "Hover over a block." :
+    `cells ${b.from}..${b.from + b.word.length - 1} = ${b.word.join(" ")}: ` +
+    (b.identity ? "f is the identity here" :
+     `rule ${b.rule}, shift F = ${b.shift}, scaled by (${data.base}^${-b.shift}, ${data.base}^${b.shift})`);
+};
+
+// ---------------------------------------------------------------------------
+// Steps and the animation loop
+
 function show(t) {
   if (!data) return;
+  const previous = current;
   current = Math.max(0, Math.min(data.orbit.length - 1, t));
-  document.getElementById("stepno").textContent = current;
-  const rows = document.getElementById("diagram").rows;
-  for (let i = 0; i < rows.length; i++) rows[i].classList.toggle("current", i === current);
-  const pts = data.orbit.slice(0, current + 1).map(s => `${s.point[0]},${1 - s.point[1]}`);
-  document.getElementById("trail").setAttribute("points", pts.join(" "));
-  const [x, y] = data.orbit[current].point;
-  const dot = document.getElementById("dot");
-  dot.setAttribute("cx", x); dot.setAttribute("cy", 1 - y);
+  stepStart = performance.now();
+  $("stepno").textContent = current;
+  if (data.tm) showTM(current);
+  showSC(current, previous);
+}
+
+function loop(now) {
+  if (data && orbitView) {
+    if (mapAnimating) {
+      mapPhase += (now - lastNow) / 4000;
+      $("mapT").value = mapTime(mapPhase);
+    }
+    drawOrbit(now);
+    drawMap(+$("mapT").value);
+  }
+  lastNow = now;
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+function setPlaying(on) {
+  clearInterval(timer);
+  timer = null;
+  $("play").textContent = on ? "❚❚ pause" : "▶ play";
+  if (on) timer = setInterval(() => {
+    if (current >= data.orbit.length - 1) setPlaying(false);
+    else show(current + 1);
+  }, +$("speed").value);
 }
 
 function readFile(file) {
   file.text().then(s => load(JSON.parse(s))).catch(e => alert("Could not read file: " + e));
 }
+function fetchFile(url, step = 0) {
+  fetch(url).then(r => r.json()).then(load).then(() => show(step))
+    .catch(e => alert(`Could not load ${url} (${e}). Over file:// use the file button instead.`));
+}
 
-document.getElementById("file").onchange = e => e.target.files[0] && readFile(e.target.files[0]);
+$("file").onchange = e => e.target.files[0] && readFile(e.target.files[0]);
+$("examples").onchange = e => e.target.value && fetchFile(`examples/${e.target.value}.json`);
 document.body.ondragover = e => e.preventDefault();
 document.body.ondrop = e => { e.preventDefault(); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); };
-document.getElementById("prev").onclick = () => show(current - 1);
-document.getElementById("next").onclick = () => show(current + 1);
-document.getElementById("morph").oninput = morph;
-document.getElementById("hideId").onchange = () => data && (drawSquare(), show(current));
-document.getElementById("play").onclick = e => {
-  if (timer) { clearInterval(timer); timer = null; e.target.textContent = "▶ play"; return; }
-  e.target.textContent = "❚❚ pause";
-  timer = setInterval(() => {
-    if (!data || current >= data.orbit.length - 1) { e.target.click(); return; }
-    show(current + 1);
-  }, 400);
+$("first").onclick = () => show(0);
+$("prev").onclick = () => show(current - 1);
+$("next").onclick = () => show(current + 1);
+$("play").onclick = () => data && setPlaying(!timer);
+$("speed").oninput = () => timer && setPlaying(true);
+$("mapPlay").onclick = () => {
+  mapAnimating = !mapAnimating;
+  $("mapPlay").textContent = mapAnimating ? "❚❚ pause" : "▶ animate";
 };
+$("mapT").oninput = () => { mapAnimating = false; $("mapPlay").textContent = "▶ animate"; };
+window.onresize = resize;
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
+  if (e.key === "ArrowRight") show(current + 1);
+  else if (e.key === "ArrowLeft") show(current - 1);
+  else if (e.key === " ") { e.preventDefault(); data && setPlaying(!timer); }
+});
 
-const param = new URLSearchParams(location.search).get("file");
-if (param) fetch(param).then(r => r.json()).then(load).catch(e => alert("Could not load " + param + ": " + e));
+const params = new URLSearchParams(location.search);
+if (params.get("file")) fetchFile(params.get("file"), +params.get("step") || 0);
 </script>
 </body>
 </html>
