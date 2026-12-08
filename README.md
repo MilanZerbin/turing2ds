@@ -1,41 +1,89 @@
-# Turingmachines to Dynamical Systems
+# Turing Machines to Dynamical Systems
 
-This is the Git-Repository for a small program visualizing the encoding of Turing-Machines in Dynamical Systems.
+A small Haskell library and viewer showing how Turing machines are encoded in
+dynamical systems.
 
 ## History
 
-In ... , Moore showed in ...
+In 1990–91, Cristopher Moore introduced *generalized shifts* (here called
+*shift computers*). They are dynamical systems on bi-infinite sequences that
+can simulate any Turing machine. Moore also showed that a shift computer is
+conjugate to a piecewise affine, area-preserving map defined on a Cantor set
+in the unit square.
 
-## The Project
+Cardona, Miranda, Peralta-Salas and Presas used exactly this construction in
+2021. They extended the map to an area-preserving diffeomorphism of a disk,
+realised it as the Poincaré map of a Reeb/Beltrami field, and concluded that
+the incompressible Euler equations on a 3-manifold (with a suitable metric)
+are Turing complete.
 
-The code is separated into three main components:
+- C. Moore, *Unpredictability and undecidability in dynamical systems*, PRL 64 (1990) 2354.
+- C. Moore, *Generalized shifts: unpredictability and undecidability in dynamical systems*, Nonlinearity 4 (1991) 199.
+- R. Cardona, E. Miranda, D. Peralta-Salas, F. Presas, *Constructing Turing complete Euler flows in dimension 3*, PNAS 118 (2021), arXiv:2012.12828.
 
-- [ ] A library defining Turing Machines and visualizing them
-- [ ] A library defining generalized shift dynamics and visualizing them
-- [ ] A library defining PL-fold maps on the Unit Square and visualizing them
+## The project
 
-On top of this sits the main file, which upon execution guides the user to defining a Turing-Machine and providing an Input Band. Upon finishing, it will provide an Animation of said Turing Machine in all 4 described Versions.
- 
+All modules are in `src/`:
+
+| Module           | Contents |
+|------------------|----------|
+| `Tape`           | bi-infinite sequences with finite support (a zipper around position 0) |
+| `TuringMachines` | Turing machines `TM q a` with transition function `δ : Q × Σ → Maybe (Q × Σ × Move)` |
+| `ShiftDynamics`  | shift computers `SC a`: a window `lo..hi`, a shift `F` and a rewrite `G`; one step is `s ↦ σ^F(s ⊕ G)` |
+| `Conversion`     | `tmToSC` (Moore's construction, alphabet `Q ∪ Σ`, window `-1..1`) and `scToTM` (a TM simulating an SC) |
+| `VisDynamics`    | the Cantor-square encoding and the piecewise affine map, block by block, plus JSON export |
+| `Json`           | a minimal JSON writer |
+| `Examples`       | flipper, binary incrementer, 3-state busy beaver, Minsky's universal (7,4) TM, Moore's example 1, logic gate SCs, the universal SC |
+
+Two more pieces sit on top of the library:
+
+- `app/Main.hs`: a command line tool that runs the examples and exports them.
+- `viewer/index.html`: a static page that animates an exported file.
+  - **Left:** the space-time diagram.
+  - **Right:** the unit square, showing the blocks, their images and the orbit
+    of the current sequence.
+
+### Cantor-square encoding
+
+For an alphabet with `n` letters, a sequence `s` is sent to
+
+    x = Σ_{i≥1} d(s₋ᵢ) b^(-i),    y = Σ_{i≥0} d(sᵢ) b^(-i-1),    b = 2n-1,  d(kth letter) = 2k.
+
+For a binary alphabet this is the square ternary Cantor set used by Cardona et
+al. On each block (fixed cells in the window) the shift computer is a
+translation followed by `(x, y) ↦ (b^-F x, b^F y)`, so it preserves area.
+
 ## How to use
 
-Clone the Repo:
-```
-git clone git@github.com:MilanZerbin/turing2ds.git
-cd turing2ds
-```
-Install [Haskell](https://www.haskell.org/) and open a Haskell Shell such as [GHCi](https://downloads.haskell.org/ghc/latest/docs/users_guide/ghci.html) . Under NixOs for example, run 
-```
-nix-shell -p ghc --run ghci
-```
-Install dependencies, compile and Load the code
-```
-:l main.hs
-```
-Enjoy!
+Requires GHC and cabal. On NixOS:
 
+```
+nix-shell -p ghc cabal-install
+cabal build
+cabal test                                    # checks examples and both conversions
+cabal run turing2ds -- list                   # list examples
+cabal run turing2ds -- tm increment 1011      # run a Turing machine
+cabal run turing2ds -- sc busybeaver ""       # the same machine as a shift computer
+cabal run turing2ds -- sc and 1011,1101 10    # a shift computer computing bitwise AND
+cabal run turing2ds -- export moore 0110.1011 40 moore.json
+```
+
+Open `viewer/index.html` in a browser and load the JSON file. Some exported
+examples are in `viewer/examples/`. To explore in GHCi, run `cabal repl`.
+
+## Open points
+
+- The input encoding (how a tag system is written on the tape) and the start
+  state of Minsky's UTM are still missing; see Minsky, *Computation*, §14.8.
+- A reversible universal TM (e.g. Morita–Yamaguchi, 17 states, 5 symbols) still
+  has to be added. Its shift computer is a bijection, as in Cardona et al.
+- The viewer only interpolates blocks linearly between domain and image. The
+  area-preserving isotopy of Cardona et al. (Prop. 6.1) is not drawn.
 
 ## Collaborators
+
 The code is mainly written by [Milan Zerbin](https://milan.zerb.in), [Søren Dyhr](https://sites.google.com/upc.edu/complexfluids/who-are-we/s%C3%B8ren-istv%C3%A1n-adorj%C3%A1n-dyhr) and Jessica Ploner.
 
 ## License
-This Project is licensed under [GNU GPL v3.0 License](https://www.gnu.org/licenses/gpl-3.0.en.html). You may freely distribute, copy and build upon the code, except for non free use.
+
+This project is licensed under the [GNU GPL v3.0](https://www.gnu.org/licenses/gpl-3.0.en.html).

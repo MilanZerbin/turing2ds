@@ -1,0 +1,201 @@
+<!doctype html>
+<!--
+  Viewer for files written by `turing2ds export`.  Open this file in a browser
+  and load a JSON file (button or drag and drop).  When served over HTTP,
+  `index.html?file=examples/moore.json` loads a file directly.
+
+  Left:  the orbit of the shift computer, one row per step (space-time diagram).
+  Right: the unit square.  Coloured rectangles are the blocks of the piecewise
+         affine map, outlines their images; the dot is the current sequence.
+         The slider moves the blocks towards their images.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shift Computer Viewer</title>
+<style>
+  :root {
+    --bg: #fafaf8; --fg: #1d1d1b; --muted: #77756f; --line: #d8d6d0;
+    --panel: #ffffff; --accent: #c2410c; --cell0: #ffffff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161614; --fg: #ecebe6; --muted: #9a988f; --line: #3a3934;
+      --panel: #1f1f1c; --accent: #fb923c; --cell0: #2a2a26;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
+         font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  #meta { color: var(--muted); margin-bottom: 12px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 12px; }
+  button, input[type=file] { font: inherit; }
+  button { padding: 4px 10px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); border-radius: 4px; cursor: pointer; }
+  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px; overflow: auto; }
+  #diagram { font: 12px/1 ui-monospace, monospace; border-collapse: collapse; }
+  #diagram td { padding: 2px 3px; text-align: center; border: 1px solid transparent; }
+  #diagram td.origin { border-left: 2px solid var(--fg); }
+  #diagram td.win { outline: 1px solid var(--accent); outline-offset: -1px; }
+  #diagram tr.current th { background: var(--accent); color: var(--bg); }
+  #diagram tr.current td { border-top: 1px solid var(--accent); border-bottom: 1px solid var(--accent); }
+  #diagram th { color: var(--muted); font-weight: normal; padding-right: 6px; text-align: right; }
+  svg { width: 100%; height: auto; display: block; }
+  #info { color: var(--muted); min-height: 1.4em; margin-top: 6px; }
+  #drop { border: 2px dashed var(--line); border-radius: 6px; padding: 24px; text-align: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<h1 id="title">Shift Computer Viewer</h1>
+<div id="meta">Load a file written by <code>turing2ds export</code>.</div>
+
+<div class="controls">
+  <input type="file" id="file" accept=".json">
+  <button id="prev">◀ step</button>
+  <button id="play">▶ play</button>
+  <button id="next">step ▶</button>
+  <span>step <b id="stepno">0</b></span>
+  <label>blocks → images <input type="range" id="morph" min="0" max="1" step="0.01" value="0"></label>
+  <label><input type="checkbox" id="hideId" checked> hide identity blocks</label>
+</div>
+
+<div id="drop">Drop a JSON file here</div>
+<div class="grid" id="main" hidden>
+  <div class="panel"><table id="diagram"></table></div>
+  <div class="panel">
+    <svg id="square" viewBox="-0.02 -0.02 1.04 1.04"></svg>
+    <div id="info"></div>
+  </div>
+</div>
+
+<script>
+"use strict";
+const NS = "http://www.w3.org/2000/svg";
+let data = null, current = 0, timer = null;
+
+function el(tag, attrs, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+// Letter -> colour, evenly spaced hues; the first letter is the background.
+function letterColour(i, n) {
+  return i === 0 ? "var(--cell0)" : `hsl(${Math.round(360 * (i - 1) / Math.max(1, n - 1))} 65% 60%)`;
+}
+
+// The square: y grows upwards, so flip the SVG's y axis.
+const flipY = (y, h) => 1 - y - h;
+
+function load(json) {
+  data = json;
+  current = 0;
+  document.getElementById("title").textContent = data.title;
+  const real = data.blocks.filter(b => !b.identity).length;
+  document.getElementById("meta").textContent =
+    `alphabet {${data.alphabet.join(", ")}}, base ${data.base}, window ${data.window[0]}..${data.window[1]}, ` +
+    `${data.blocks.length} blocks (${real} non-identity), ${data.orbit.length} steps`;
+  document.getElementById("drop").hidden = true;
+  document.getElementById("main").hidden = false;
+  drawDiagram();
+  drawSquare();
+  show(0);
+}
+
+function drawDiagram() {
+  const table = document.getElementById("diagram");
+  table.innerHTML = "";
+  const [from] = data.cells, n = data.alphabet.length;
+  data.orbit.forEach((s, t) => {
+    const tr = table.insertRow();
+    tr.innerHTML = `<th>${t}</th>`;
+    s.cells.forEach((c, i) => {
+      const td = tr.insertCell();
+      const pos = from + i;
+      td.textContent = c;
+      td.style.background = letterColour(data.alphabet.indexOf(c), n);
+      if (pos === 0) td.classList.add("origin");
+      if (pos >= data.window[0] && pos <= data.window[1]) td.classList.add("win");
+    });
+    tr.onclick = () => show(t);
+  });
+}
+
+let blockEls = [];
+function drawSquare() {
+  const svg = document.getElementById("square");
+  svg.innerHTML = "";
+  el("rect", { x: 0, y: 0, width: 1, height: 1, fill: "none", stroke: "var(--line)", "stroke-width": 0.003 }, svg);
+  const hide = document.getElementById("hideId").checked;
+  const shown = data.blocks.filter(b => !(hide && b.identity));
+  blockEls = shown.map((b, k) => {
+    const colour = b.identity ? "var(--line)" : `hsl(${Math.round(360 * k / shown.length)} 60% 55%)`;
+    const [ix, iy, iw, ih] = b.image;
+    el("rect", { x: ix, y: flipY(iy, ih), width: iw, height: ih, fill: "none",
+                 stroke: colour, "stroke-width": 0.002 }, svg);
+    const r = el("rect", { fill: colour, "fill-opacity": 0.6 }, svg);
+    r.onmouseenter = () => {
+      document.getElementById("info").textContent =
+        `cells ${b.from}..${b.from + b.word.length - 1} = ${b.word.join(" ")}, shift ${b.shift}` +
+        (b.identity ? " (identity)" : "");
+    };
+    return { b, r };
+  });
+  el("polyline", { id: "trail", fill: "none", stroke: "var(--accent)", "stroke-width": 0.002, "stroke-opacity": 0.6 }, svg);
+  el("circle", { id: "dot", r: 0.012, fill: "var(--accent)" }, svg);
+  morph();
+}
+
+// Interpolate each block between its domain (t = 0) and its image (t = 1).
+// (Only an illustration; the actual map jumps from domain to image.)
+function morph() {
+  const t = +document.getElementById("morph").value;
+  for (const { b, r } of blockEls) {
+    const [x, y, w, h] = b.domain.map((d, i) => (1 - t) * d + t * b.image[i]);
+    r.setAttribute("x", x); r.setAttribute("y", flipY(y, h));
+    r.setAttribute("width", w); r.setAttribute("height", h);
+  }
+}
+
+function show(t) {
+  if (!data) return;
+  current = Math.max(0, Math.min(data.orbit.length - 1, t));
+  document.getElementById("stepno").textContent = current;
+  const rows = document.getElementById("diagram").rows;
+  for (let i = 0; i < rows.length; i++) rows[i].classList.toggle("current", i === current);
+  const pts = data.orbit.slice(0, current + 1).map(s => `${s.point[0]},${1 - s.point[1]}`);
+  document.getElementById("trail").setAttribute("points", pts.join(" "));
+  const [x, y] = data.orbit[current].point;
+  const dot = document.getElementById("dot");
+  dot.setAttribute("cx", x); dot.setAttribute("cy", 1 - y);
+}
+
+function readFile(file) {
+  file.text().then(s => load(JSON.parse(s))).catch(e => alert("Could not read file: " + e));
+}
+
+document.getElementById("file").onchange = e => e.target.files[0] && readFile(e.target.files[0]);
+document.body.ondragover = e => e.preventDefault();
+document.body.ondrop = e => { e.preventDefault(); if (e.dataTransfer.files[0]) readFile(e.dataTransfer.files[0]); };
+document.getElementById("prev").onclick = () => show(current - 1);
+document.getElementById("next").onclick = () => show(current + 1);
+document.getElementById("morph").oninput = morph;
+document.getElementById("hideId").onchange = () => data && (drawSquare(), show(current));
+document.getElementById("play").onclick = e => {
+  if (timer) { clearInterval(timer); timer = null; e.target.textContent = "▶ play"; return; }
+  e.target.textContent = "❚❚ pause";
+  timer = setInterval(() => {
+    if (!data || current >= data.orbit.length - 1) { e.target.click(); return; }
+    show(current + 1);
+  }, 400);
+};
+
+const param = new URLSearchParams(location.search).get("file");
+if (param) fetch(param).then(r => r.json()).then(load).catch(e => alert("Could not load " + param + ": " + e));
+</script>
+</body>
+</html>
