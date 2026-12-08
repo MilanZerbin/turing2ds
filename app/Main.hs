@@ -26,6 +26,7 @@ examples =
   [ ("flipper",     TMExample "inverts a binary word, e.g. input 0110" flipper [0] "01_")
   , ("increment",   TMExample "adds one to a binary number, e.g. input 1011" incrementer [0, 1, 2] "01_")
   , ("busybeaver",  TMExample "3-state busy beaver, use input \"\"" busyBeaver3 [0 .. 3] "01")
+  , ("zigzag",      TMExample "reversible 2-state machine, its map is a homeomorphism, e.g. input 0110" zigzag [0, 1] "01")
   , ("minsky",      TMExample "Minsky's universal (7,4) machine (input encoding still TODO)" minskyUTM [1 .. 7] "01yA")
   , ("moore",       SCExample "Moore's example 1, input like 0110.1011 ('.' marks the origin)"
                       mooreExample "01" (parseSeq '0') (-12, 12))
@@ -100,12 +101,12 @@ export input k file ex = do
     json = case ex of
       TMExample d tm qs as ->
         let width = length input + 8
-        in exportJSON d showCell (tmAlphabet qs as) (tmToSC tm) (-width, width)
+        in exportJSON d showCell (tmAlphabet qs as) (tmLetters qs as) (tmToSC tm) (-width, width)
              (take (k + 1) (SC.orbit (tmToSC tm) (configToSeq (initConfig tm input))))
              `withField` ("tm", exportTM show pure qs as 3 tm
                                   (take (k + 1) (run tm (initConfig tm input))))
       SCExample d sc alphabet parse cells ->
-        exportJSON d pure alphabet sc cells (take (k + 1) (SC.orbit sc (parse input)))
+        exportJSON d pure alphabet (allLetters alphabet) sc cells (take (k + 1) (SC.orbit sc (parse input)))
 
 -- | Add a field to a JSON object.
 withField :: JSON -> (String, JSON) -> JSON

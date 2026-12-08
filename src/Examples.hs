@@ -9,6 +9,7 @@ module Examples
   , incrementer
   , busyBeaver3
   , minskyUTM
+  , zigzag
     -- * Shift computers
   , mooreExample
   , gateSC
@@ -85,6 +86,22 @@ minskyUTM = fromTable 1 '0'
       , [ Just ('A', L, 3), Just ('A', R, 6), Just ('y', R, 6), Just ('1', R, 6) ]
       , [ Just ('y', R, 6), Just ('1', R, 7), Just ('0', R, 7), Just ('0', R, 2) ]
       ]
+
+-- | A small reversible machine on @{0, 1}@ (0 is the blank) that never halts.
+-- State A writes 1 and moves right over a 0; on a 1 it writes 0 and turns
+-- left in state B.  State B mirrors this.
+--
+-- It is reversible: every transition into A moves right, every transition
+-- into B moves left, and the symbols they write differ.  So the previous
+-- configuration can be read off the cell behind the head, and the global
+-- transition function is a bijection.  Its square map (restricted to valid
+-- configurations, see 'VisDynamics.tmLetters') is therefore an
+-- area-preserving homeomorphism of the Cantor set.
+zigzag :: TM Int Char
+zigzag = fromTable 0 '0'
+  [ ((0, '0'), (0, '1', R)), ((0, '1'), (1, '0', L))
+  , ((1, '0'), (1, '1', L)), ((1, '1'), (0, '0', R))
+  ]
 
 -- TODO: a reversible universal Turing machine (e.g. Morita–Yamaguchi, 17
 -- states and 5 symbols, MCU 2007), as used by Cardona et al.  Its shift

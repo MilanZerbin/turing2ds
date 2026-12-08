@@ -33,7 +33,7 @@ All modules are in `src/`:
 | `Conversion`     | `tmToSC` (Moore's construction, alphabet `Q ∪ Σ`, window `-1..1`) and `scToTM` (a TM simulating an SC) |
 | `VisDynamics`    | the Cantor-square encoding and the piecewise affine map, block by block, plus JSON export |
 | `Json`           | a minimal JSON writer |
-| `Examples`       | flipper, binary incrementer, 3-state busy beaver, Minsky's universal (7,4) TM, Moore's example 1, logic gate SCs, the universal SC |
+| `Examples`       | flipper, binary incrementer, 3-state busy beaver, a reversible 2-state TM (zigzag), Minsky's universal (7,4) TM, Moore's example 1, logic gate SCs, the universal SC |
 
 Two more pieces sit on top of the library:
 
@@ -44,11 +44,15 @@ Two more pieces sit on top of the library:
     table (only for examples that come from a Turing machine).
   - **(b) Shift computer:** the sequence with its window, the rule applied in
     this step, all rules and the space-time diagram.
-  - **(c) Orbit:** the Cantor set in the unit square (grey, up to some
-    depth) and the current point (red) with a fading trail of the last steps.
+  - **(c) Orbit:** the invariant Cantor set (grey, up to some depth) and the
+    current point (red) with a fading trail of the last steps.
   - **(d) The map f:** every block moves to its image. On the way its width is
     scaled by `b^(-F t)` and its height by `b^(F t)`, so the area stays
-    constant. Blocks are coloured by the rule they follow.
+    constant. Blocks are coloured by the rule they follow. If the images of
+    two blocks overlap, f is not injective, and a warning below the panel
+    says so.
+
+  Panels (c) and (d) zoom to the smallest square around the invariant set.
 
 ### Cantor-square encoding
 
@@ -59,6 +63,22 @@ For an alphabet with `n` letters, a sequence `s` is sent to
 For a binary alphabet this is the square ternary Cantor set used by Cardona et
 al. On each block (fixed cells in the window) the shift computer is a
 translation followed by `(x, y) ↦ (b^-F x, b^F y)`, so it preserves area.
+
+**Invariant set.** The map f is only drawn on an invariant subset: for a plain
+shift computer, all sequences; for the shift computer of a Turing machine, the
+valid configurations only (a state at position 0, tape symbols elsewhere).
+Moore's construction fixes every window that is not `t₋₁ q t₀`. On all of
+`(Q ∪ Σ)^ℤ` the map is therefore never injective: `l . q t₀ p`, with a
+second state `p`, steps to the fixed point `t₀' . q' p`. (Cardona et al.,
+Lemma 5.5, overlook this.) On the valid configurations, f is a bijection exactly
+when the Turing machine is reversible and never halts. Only then is it an
+area-preserving homeomorphism of the Cantor set, with pairwise disjoint images.
+`VisDynamics.overlaps` checks this.
+
+- `zigzag` is reversible: no overlaps.
+- The flipper, incrementer and busy beaver halt and merge configurations, and
+  Moore's example 1 is not injective either. For all of these, some images
+  overlap or land on fixed (halting) blocks.
 
 ## Usage
 

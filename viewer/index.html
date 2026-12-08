@@ -16,6 +16,10 @@
       On the way, its width is scaled by b^(-F t) and its height by b^(F t), so
       every intermediate picture has the same area.  (The map itself jumps
       from t = 0 to t = 1; the motion in between only illustrates it.)
+      Only the invariant set is drawn: for a Turing machine, the valid
+      configurations (a state at position 0, tape symbols elsewhere).  The map
+      is a homeomorphism exactly when no two images overlap; otherwise a
+      warning says how many pairs do.
 -->
 <html lang="en">
 <head>
@@ -100,7 +104,7 @@
   <select id="examples">
     <option value="">example…</option>
     <option>busybeaver</option><option>increment</option><option>minsky</option>
-    <option>moore</option><option>and</option>
+    <option>zigzag</option><option>moore</option><option>and</option>
   </select>
   <button id="first" title="first step">⏮</button>
   <button id="prev">◀ step</button>
@@ -148,6 +152,7 @@
       <label><input type="checkbox" id="hideId"> hide fixed blocks</label>
     </div>
     <div class="note" id="mapNote">Hover over a block.</div>
+    <div class="note" id="mapWarn"></div>
   </section>
 </div>
 
@@ -184,6 +189,11 @@ const ruleColour = (k, alpha = 1) => `hsl(${PALETTE[k % PALETTE.length]} 70% 50%
 function load(json) {
   data = json;
   data.blank = mostFrequent(data.orbit[0].cells);
+  // Older files have no digits: then the invariant set is the whole square.
+  if (!data.digits) {
+    const all = data.alphabet.map((_, k) => 2 * k);
+    data.digits = { origin: all, elsewhere: all };
+  }
   const n = data.alphabet.length;
   data.ruleIndex = new Map(data.rules.map((r, k) => [r.word.join(" "), k]));
   // The rule each block follows: its word restricted to the window lo..hi.
@@ -197,6 +207,9 @@ function load(json) {
     `window ${data.window[0]}..${data.window[1]}, ${data.rules.length} rules, ` +
     `${data.blocks.length} blocks, ${data.orbit.length - 1} steps`;
   $("steps").textContent = data.orbit.length - 1;
+  $("mapWarn").textContent = !data.overlaps ? "" :
+    `f is not injective: the images of ${data.overlaps} pairs of blocks overlap ` +
+    `(e.g. the machine halts or is not reversible), so it is no homeomorphism.`;
   $("drop").hidden = true;
   $("main").hidden = false;
   $("tmPanel").hidden = !data.tm;
@@ -328,25 +341,31 @@ function scrollWithin(box, child) {
 }
 
 // ---------------------------------------------------------------------------
-// The Cantor set.  With n letters and base b = 2n-1, level k consists of the
-// n^k intervals of length b^-k whose first k digits (base b) are even.  The
-// square Cantor set is the product, so we draw it as vertical stripes
-// intersected with horizontal stripes.
+// The Cantor set.  With n letters and base b = 2n-1, the letters have the
+// even digits 0, 2, ..., 2n-2.  The invariant set uses only some of them: the
+// first digit of y is that of position 0 (data.digits.origin), all other
+// digits those of data.digits.elsewhere.  Level k consists of the intervals
+// of length b^-k whose first k digits are allowed.  The set is a product, so
+// we draw it as vertical stripes intersected with horizontal stripes.
 
-function cantorIntervals(depth) {
-  if (!data.intervals) data.intervals = [];
-  if (data.intervals[depth]) return data.intervals[depth];
-  const n = data.alphabet.length, b = data.base;
+function cantorIntervals(depth, first) {
+  if (!data.intervals) data.intervals = new Map();
+  const key = `${first} ${depth}`;
+  if (data.intervals.has(key)) return data.intervals.get(key);
+  const b = data.base;
   let iv = [[0, 1]];
-  for (let d = 0; d < depth; d++)
-    iv = iv.flatMap(([a, w]) => Array.from({ length: n }, (_, k) => [a + 2 * k * w / b, w / b]));
-  return (data.intervals[depth] = iv);
+  for (let d = 0; d < depth; d++) {
+    const ds = d === 0 ? first : data.digits.elsewhere;
+    iv = iv.flatMap(([a, w]) => ds.map(k => [a + k * w / b, w / b]));
+  }
+  data.intervals.set(key, iv);
+  return iv;
 }
 
 // The deepest level (at most `max`) whose intervals are still `min` pixels
 // long, when the unit interval is `px` pixels long.
 function usefulDepth(px, max, min = 0.5) {
-  const n = data.alphabet.length, b = data.base;
+  const n = data.digits.elsewhere.length, b = data.base;
   let d = 0;
   while (d < max && px / b ** (d + 1) >= min && n ** (d + 1) <= 20000) d++;
   return d;
@@ -354,39 +373,53 @@ function usefulDepth(px, max, min = 0.5) {
 
 const cantorCache = new Map();
 // A square canvas of px pixels showing the Cantor set in a colour: the
-// product of level dx in x and level dy in y.
-function cantor(px, dx, dy, colour) {
-  const key = `${px} ${dx} ${dy} ${colour}`;
+// product of level dx in x and level dy in y.  With yFirst = origin this is
+// the whole invariant set, with yFirst = elsewhere the part inside a block
+// (beyond the window every digit is an 'elsewhere' one).
+function cantor(px, dx, dy, colour, yFirst) {
+  const key = `${px} ${dx} ${dy} ${colour} ${yFirst}`;
   if (cantorCache.has(key)) return cantorCache.get(key);
-  const make = (vertical, depth) => {
+  const make = (vertical, depth, first) => {
     const c = document.createElement("canvas");
     c.width = c.height = px;
     const g = c.getContext("2d");
     g.fillStyle = colour;
-    for (const [a, w] of cantorIntervals(depth))
-      vertical ? g.fillRect(a * px, 0, w * px, px) : g.fillRect(0, a * px, px, w * px);
+    for (const [a, w] of cantorIntervals(depth, first))   // y points up
+      vertical ? g.fillRect(a * px, 0, w * px, px) : g.fillRect(0, (1 - a - w) * px, px, w * px);
     return c;
   };
-  const c = make(true, dx), g = c.getContext("2d");
+  const c = make(true, dx, data.digits.elsewhere), g = c.getContext("2d");
   g.globalCompositeOperation = "destination-in";
-  g.drawImage(make(false, dy), 0, 0);
+  g.drawImage(make(false, dy, yFirst), 0, 0);
   cantorCache.set(key, c);
   return c;
 }
 
 // ---------------------------------------------------------------------------
-// Canvas helpers.  The unit square, y upwards, with a small margin.
+// Canvas helpers.  We show the smallest square (inside the unit square, y
+// upwards) around the invariant set, with a small margin.  For a plain shift
+// computer that is the unit square; for a Turing machine the valid
+// configurations fill only part of it.
+
+function viewBox() {
+  const b = data.base, o = data.digits.origin, e = data.digits.elsewhere;
+  const lo = a => Math.min(...a), hi = a => Math.max(...a);
+  const x0 = lo(e) / (b - 1), x1 = hi(e) / (b - 1);
+  const y0 = lo(o) / b + lo(e) / (b * (b - 1)), y1 = hi(o) / b + hi(e) / (b * (b - 1));
+  const side = Math.min(1, 1.04 * Math.max(x1 - x0, y1 - y0));
+  return { x0: (x0 + x1 - side) / 2, y0: (y0 + y1 - side) / 2, side };
+}
 
 function setupCanvas(cv) {
   const dpr = window.devicePixelRatio || 1, size = cv.clientWidth;
   cv.width = cv.height = Math.round(size * dpr);
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const pad = 6, S = size - 2 * pad;
-  return { g, size, S, pad, dpr,
-           X: x => pad + x * S, Y: y => pad + (1 - y) * S,
+  const pad = 6, S = size - 2 * pad, { x0, y0, side } = viewBox(), U = S / side;
+  return { g, size, S, U, pad, dpr, x0, y0, side,      // U: pixels per unit length
+           X: x => pad + (x - x0) * U, Y: y => pad + (y0 + side - y) * U,
            // canvas pixel -> unit square
-           inv: (px, py) => [(px - pad) / S, 1 - (py - pad) / S] };
+           inv: (px, py) => [x0 + (px - pad) / U, y0 + side - (py - pad) / U] };
 }
 
 let orbitView, mapView;
@@ -396,12 +429,19 @@ function resize() {
   mapView = setupCanvas($("map"));
 }
 
+// Clear the canvas, draw the frame and clip to it (until the next frame).
 function frame(v) {
-  const { g, size, X, Y, S } = v;
+  const { g, size, S, pad } = v;
+  if (v.clipped) g.restore();
   g.clearRect(0, 0, size, size);
   g.strokeStyle = css("--line");
   g.lineWidth = 1;
-  g.strokeRect(X(0), Y(1), S, S);
+  g.strokeRect(pad, pad, S, S);
+  g.save();
+  g.beginPath();
+  g.rect(pad, pad, S, S);
+  g.clip();
+  v.clipped = true;
 }
 
 function dot(v, [x, y], r, colour) {
@@ -417,10 +457,10 @@ function dot(v, [x, y], r, colour) {
 let stepStart = 0;  // time of the last step, for the moving point
 
 function drawOrbit(now) {
-  const v = orbitView, { g, X, Y, S, dpr } = v;
+  const v = orbitView, { g, X, Y, U, dpr } = v;
   frame(v);
-  const px = Math.round(S * dpr), depth = usefulDepth(px, +$("depth").value);
-  g.drawImage(cantor(px, depth, depth, css("--cantor")), X(0), Y(1), S, S);
+  const px = Math.min(8192, Math.round(U * dpr)), depth = usefulDepth(px, +$("depth").value);
+  g.drawImage(cantor(px, depth, depth, css("--cantor"), data.digits.origin), X(0), Y(1), U, U);
 
   const accent = css("--accent"), K = +$("trail").value;
   const pts = data.orbit.slice(Math.max(0, current - K), current + 1).map(s => s.point);
@@ -443,7 +483,9 @@ function drawOrbit(now) {
   g.globalAlpha = 1;
   dot(v, head, 5, accent);
   $("orbitNote").textContent =
-    `point (${pts[pts.length - 1].map(z => z.toFixed(6)).join(", ")}), Cantor set to level ${depth}`;
+    `point (${pts[pts.length - 1].map(z => z.toFixed(6)).join(", ")}), Cantor set to level ${depth}` +
+    (v.side < 1 ? `, showing [${v.x0.toFixed(3)}, ${(v.x0 + v.side).toFixed(3)}] × ` +
+                  `[${v.y0.toFixed(3)}, ${(v.y0 + v.side).toFixed(3)}]` : "");
 }
 
 // ---------------------------------------------------------------------------
@@ -475,21 +517,22 @@ const inside = ([x, y], [rx, ry, rw, rh]) =>
 function drawMap(t) {
   const v = mapView, { g, X, Y } = v;
   frame(v);
-  // The inside of a block is an affine copy of the whole Cantor square, so
-  // we draw the same pattern into every block, as deep as the block's size
-  // on screen allows in each direction.
+  // The inside of a block is an affine copy of the same Cantor set (all
+  // digits beyond the window are 'elsewhere' digits), so we draw the same
+  // pattern into every block, as deep as the block's size on screen allows
+  // in each direction.  Images that overlap mean f is not injective.
   const hide = $("hideId").checked;
   const draw = (b, colour) => {
     const [x, y, w, h] = blockAt(b, t);
-    const dx = usefulDepth(w * v.S, 3, 3), dy = usefulDepth(h * v.S, 3, 3);
-    g.drawImage(cantor(256, dx, dy, colour), X(x), Y(y + h), w * v.S, h * v.S);
+    const dx = usefulDepth(w * v.U, 3, 3), dy = usefulDepth(h * v.U, 3, 3);
+    g.drawImage(cantor(256, dx, dy, colour, data.digits.elsewhere), X(x), Y(y + h), w * v.U, h * v.U);
   };
   const grey = css("--cantor");
   if (!hide) for (const b of data.blocks) if (b.identity) draw(b, grey);
   for (const b of data.blocks) if (!b.identity) {
     const [x, y, w, h] = blockAt(b, t);
     g.fillStyle = ruleColour(Math.max(0, b.rule), 0.18);   // keeps tiny blocks visible
-    g.fillRect(X(x), Y(y + h), w * v.S, h * v.S);
+    g.fillRect(X(x), Y(y + h), w * v.U, h * v.U);
     draw(b, ruleColour(Math.max(0, b.rule)));
   }
   // The current point rides along with its block.

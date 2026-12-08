@@ -20,12 +20,26 @@
 -- area.  The window is enlarged until every map is affine on its whole block:
 -- it must contain -1 and 0, and every cell that a shift moves across the
 -- origin.
+--
+-- The map lives on an invariant subset given by 'Letters': which letters may
+-- sit at position 0 and which everywhere else.  For a plain shift computer
+-- this is everything.  For the shift computer of a Turing machine it must be
+-- the valid configurations only (a state at 0, tape symbols elsewhere):
+-- sequences with no state or several states are fixed by 'Conversion.tmToSC'
+-- but are hit by valid steps (e.g. @l . q t p@ with a second state @p@ moves
+-- to the fixed point @t' . q' p@), so on all of @(Q ∪ Σ)^ℤ@ the map is never
+-- injective.  On the valid configurations it is a bijection exactly when the
+-- Turing machine is reversible (and does not halt); 'overlaps' checks this.
 module VisDynamics
   ( Rect (..)
   , Block (..)
+  , Letters (..)
+  , allLetters
+  , tmLetters
   , base
   , encode
   , blocks
+  , overlaps
   , applyBlocks
   , exportJSON
   , exportTM
@@ -39,6 +53,22 @@ import ShiftDynamics (SC (..))
 import qualified ShiftDynamics as SC
 import Tape
 import TuringMachines (Config (..), TM (..), moveOffset)
+
+-- | The invariant set the map is drawn on: the sequences with a letter of
+-- 'atOrigin' at position 0 and letters of 'elsewhere' at all other positions.
+data Letters a = Letters
+  { atOrigin  :: [a]
+  , elsewhere :: [a]
+  }
+
+-- | No restriction: all sequences over the alphabet.
+allLetters :: [a] -> Letters a
+allLetters as = Letters as as
+
+-- | The valid configurations of 'Conversion.tmToSC': a state at position 0
+-- and tape symbols everywhere else.
+tmLetters :: [q] -> [a] -> Letters (Either q a)
+tmLetters qs as = Letters (map Left qs) (map Right as)
 
 -- | An axis-parallel rectangle: lower-left corner, width and height.
 data Rect = Rect { rx, ry, rw, rh :: Double }
@@ -72,16 +102,20 @@ encode alphabet s =
   where b = base alphabet
         depth = ceiling (16 / logBase 10 b) :: Int
 
--- | The blocks of a shift computer, one for each word in the enlarged window.
--- The number of blocks is @n^width@, so keep the alphabet and window small.
-blocks :: Eq a => [a] -> SC a -> [Block a]
-blocks alphabet sc = map block (wordsOf (hi' - lo' + 1))
+-- | The blocks of a shift computer, one for each word in the enlarged window
+-- that is allowed by the 'Letters'.  The number of blocks grows exponentially
+-- with the width of the window, so keep the alphabet and window small.
+--
+-- Each block is a whole cylinder rectangle; only the points with allowed
+-- letters outside the window belong to the invariant set.
+blocks :: Eq a => [a] -> Letters a -> SC a -> [Block a]
+blocks alphabet ls sc = map block (mapM letters [lo' .. hi'])
   where
     b  = base alphabet
-    fs = map (shiftF sc) (wordsOf (hi sc - lo sc + 1))
+    fs = map (shiftF sc) (sequence (replicate (hi sc - lo sc + 1) alphabet))
     lo' = minimum (lo sc : -1 : fs)
     hi' = maximum (hi sc : 0 : map (subtract 1) fs)
-    wordsOf k = sequence (replicate k alphabet)
+    letters i = if i == 0 then atOrigin ls else elsewhere ls
     firstLetter = case alphabet of
       (a : _) -> a
       []      -> error "VisDynamics.blocks: empty alphabet"
@@ -102,6 +136,18 @@ blocks alphabet sc = map block (wordsOf (hi' - lo' + 1))
         (x, y)   = encode alphabet corner
         (x', y') = encode alphabet (SC.step sc corner)
 
+-- | The pairs of blocks whose images overlap (a fixed block is its own
+-- image).  The map is injective on the invariant set exactly when there are
+-- none: images are cylinders, so two of them that overlap at all share
+-- points of the invariant set.
+overlaps :: [Block a] -> [(Block a, Block a)]
+overlaps bs = [ (p, q) | (i, p) <- ibs, (j, q) <- ibs, i < j, meet (image p) (image q) ]
+  where
+    ibs = zip [0 :: Int ..] bs
+    meet (Rect x y w h) (Rect x' y' w' h') = open x w x' w' && open y h y' h'
+    -- Corners are sums of powers of b, so allow for rounding.
+    open a l a' l' = let e = 1e-9 * min l l' in a < a' + l' - e && a' < a + l - e
+
 -- | Apply the piecewise affine map to a point, if it lies in some block.
 applyBlocks :: Double -> [Block a] -> (Double, Double) -> Maybe (Double, Double)
 applyBlocks b bs (x, y) = do
@@ -115,27 +161,33 @@ applyBlocks b bs (x, y) = do
     within a len v = a - 1e-9 * len <= v && v <= a + len + 1e-9 * len
 
 -- | Everything the viewer needs: the alphabet, the rules of the shift
--- computer, the blocks of the map and an orbit (each sequence shown as text
+-- computer, the blocks of the map (with the digits of the invariant set and
+-- the number of overlapping images) and an orbit (each sequence shown as text
 -- and as a point).
 exportJSON :: Eq a
            => String          -- ^ title
            -> (a -> String)   -- ^ how to show a letter
            -> [a]             -- ^ alphabet
+           -> Letters a       -- ^ the invariant set to draw the map on
            -> SC a
            -> (Int, Int)      -- ^ range of cells to show in the space-time diagram
            -> [Tape a]        -- ^ orbit
            -> JSON
-exportJSON title sh alphabet sc (from, to) orb = JObj
+exportJSON title sh alphabet ls sc (from, to) orb = JObj
   [ ("title",    JStr title)
   , ("base",     JNum (base alphabet))
   , ("alphabet", JArr (map (JStr . sh) alphabet))
   , ("window",   JArr [JInt (lo sc), JInt (hi sc)])
   , ("rules",    JArr (map jRule rules))
   , ("cells",    JArr [JInt from, JInt to])
-  , ("blocks",   JArr (map jBlock (blocks alphabet sc)))
+  , ("digits",   JObj [ ("origin",    JArr (map (JNum . digit alphabet) (atOrigin ls)))
+                        , ("elsewhere", JArr (map (JNum . digit alphabet) (elsewhere ls))) ])
+  , ("blocks",   JArr (map jBlock bs))
+  , ("overlaps", JInt (length (overlaps bs)))
   , ("orbit",    JArr (map jSeq orb))
   ]
   where
+    bs = blocks alphabet ls sc
     -- Every window word on which the shift computer does something.
     rules = [ (w, rewriteG sc w, shiftF sc w)
             | w <- sequence (replicate (hi sc - lo sc + 1) alphabet)
