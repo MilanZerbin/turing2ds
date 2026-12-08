@@ -23,8 +23,8 @@
       step every piece moves to its image; on the way its width is scaled by
       b^(-F t) and its height by b^(F t), so every intermediate picture has the
       same area.  (The map itself jumps from t = 0 to t = 1; the motion in
-      between only illustrates it.)  Playing the orbit iterates f, and the
-      colours mix more and more.  Only the invariant set is drawn: for a
+      between only illustrates it.)  Playing the orbit iterates f, which
+      scrambles the coloured pieces more and more (colours are never blended).  Only the invariant set is drawn: for a
       Turing machine, the valid configurations (a state at position 0, tape
       symbols elsewhere).  The map is a homeomorphism exactly when no two
       images overlap; otherwise a warning says how many pairs do.
@@ -172,6 +172,7 @@
       <label>trail <input type="range" id="trail" min="0" max="30" value="6"></label>
       <button id="fileInput" hidden>back to the file's input</button>
     </div>
+    <div class="note haltNote">White squares are halting states.</div>
     <div class="note" id="orbitNote"></div>
   </section>
 
@@ -182,6 +183,7 @@
       <label>t <input type="range" id="mapT" min="0" max="1" step="0.005" value="1"></label>
       <label><input type="checkbox" id="hideId"> hide halting blocks</label>
     </div>
+    <div class="note haltNote">White squares are halting states.</div>
     <div class="note" id="mapNote"></div>
     <div class="note" id="mapWarn"></div>
   </section>
@@ -214,14 +216,6 @@ function mostFrequent(word) {
   return [...count].sort((p, q) => q[1] - p[1])[0][0];
 }
 const ruleColour = (k, alpha = 1) => `hsl(${PALETTE[k % PALETTE.length]} 70% 50% / ${alpha})`;
-
-// The same colour as [r, g, b], for blending in (d).
-function ruleRGB(k) {
-  const h = PALETTE[k % PALETTE.length], s = 0.7, l = 0.5, a = s * Math.min(l, 1 - l);
-  const f = n => { const m = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(m - 3, 9 - m, 1))); };
-  return [f(0), f(8), f(4)];
-}
-const hexRGB = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 
 // How long the panels take to move from one step to the next: most of the
 // time between two steps while playing.
@@ -263,6 +257,7 @@ function load(json, custom = false) {
     `${data.blocks.length} blocks, ${data.orbit.length - 1} steps` +
     (custom ? " (input chosen on the Cantor set)" : "");
   $("fileInput").hidden = !custom;
+  for (const el of document.querySelectorAll(".haltNote")) el.hidden = !data.halting.length;
   $("steps").textContent = data.orbit.length - 1;
   $("mapWarn").textContent = !data.overlaps ? "" :
     `f is not injective: the images of ${data.overlaps} pairs of blocks overlap ` +
@@ -612,7 +607,6 @@ function drawOrbit(now) {
       `point (${pts[pts.length - 1].map(z => z.toFixed(6)).join(", ")}), Cantor set to level ${depth}` +
       (v.side < 1 ? `, showing [${v.x0.toFixed(3)}, ${(v.x0 + v.side).toFixed(3)}] × ` +
                     `[${v.y0.toFixed(3)}, ${(v.y0 + v.side).toFixed(3)}]` : "") +
-      (data.halting.length ? "; white: halting configurations" : "") +
       "; click to choose an input";
   }
 }
@@ -782,11 +776,9 @@ function startFrom(cells) {
 //
 // With every step the pieces get thinner in one direction.  Once they would
 // be smaller than a pixel, we forget their outermost cells and merge the
-// pieces that become equal, blending their colours.  A piece also has a
-// coverage: the share of it that is covered by the image (in the uniform
-// measure on the invariant set).  It stays 1 while f is injective.  Where
-// images overlap it adds up, and where f^k misses part of a merged piece it
-// drops below 1 and the piece fades.
+// pieces that become equal.  Colours are never blended: a merged piece takes
+// the colour of its largest part (in the uniform measure on the invariant
+// set), so the picture keeps scrambling the original colours.
 
 // The letters (as indices) allowed at a position.
 const lettersAt = i => (i === 0 ? data.digits.origin : data.digits.elsewhere).map(d => d / 2);
@@ -807,16 +799,13 @@ function pieceRect(l, w) {
   return [x, y, b ** Math.min(0, l), b ** -Math.max(0, r + 1)];
 }
 
-// A piece with colour rgb and coverage cov.  `rule` is the rule whose colour
-// it has (-1 for halting, white), or null if its colour is blended; `fixed`
-// marks a halting block that nothing has landed on.
-function piece(l, w, rgb, cov, rule, fixed = false) {
+// A piece with the colour of a rule (-1 for halting, white); `fixed` marks a
+// halting block.  `merged` says that it lost cells to the pixel limit.
+function piece(l, w, rule, fixed = false, merged = false) {
   const r = l + w.length - 1;
-  return { l, w, rgb, cov, rule, fixed, rect: pieceRect(l, w),
+  return { l, w, rule, fixed, merged, rect: pieceRect(l, w),
            yFirst: r >= 0 ? data.digits.elsewhere : data.digits.origin,
-           // (the square root keeps thinly covered pieces visible)
-           css: rule === null ? `rgb(${rgb.map(Math.round).join(" ")} / ${Math.min(1, Math.sqrt(cov)).toFixed(3)})`
-              : rule < 0 ? css("--halt") : ruleColour(rule) };
+           css: rule < 0 ? css("--halt") : ruleColour(rule) };
 }
 
 // How many cells left and right of the origin a piece may fix: about one
@@ -839,7 +828,7 @@ function cut(p) {
     words = words.flatMap(([l, w]) => lettersAt(i).map(a => [l - 1, [a, ...w]]));
   for (let i = r + 1; i <= bh; i++)
     words = words.flatMap(([l, w]) => lettersAt(i).map(a => [l, [...w, a]]));
-  return words.length === 1 ? [p] : words.map(([l, w]) => piece(l, w, p.rgb, p.cov, p.rule));
+  return words.length === 1 ? [p] : words.map(([l, w]) => piece(l, w, p.rule, false, p.merged));
 }
 
 // One application of f: the moves (each cut piece with its block) and the
@@ -860,31 +849,28 @@ function advance(pieces) {
         rule.write.forEach((a, j) => { w[data.window[0] + j - l] = data.letter.get(a); });
         l -= rule.shift;
       }
-      const weight = c.cov * measure(l, l + w.length - 1);
+      const weight = measure(l, l + w.length - 1);
       const dropL = Math.max(0, -l - L), dropR = Math.max(0, l + w.length - R);
       if (dropL || dropR) { w = w.slice(dropL, w.length - dropR); l += dropL; }
       const key = l + ":" + w.join(",");
+      if (!merged.has(key)) merged.set(key, { l, w, parts: new Map(), merged: false });
       const m = merged.get(key);
-      if (!m) merged.set(key, { l, w, sum: c.rgb.map(z => z * weight), weight,
-                                rule: dropL || dropR ? null : c.rule });
-      else {
-        m.sum = m.sum.map((z, i) => z + c.rgb[i] * weight);
-        m.weight += weight;
-        m.rule = null;
-      }
+      m.parts.set(c.rule, (m.parts.get(c.rule) || 0) + weight);
+      m.merged = m.merged || c.merged || dropL > 0 || dropR > 0;
     }
   }
+  // The colour of the largest part; halting pieces go last, so they are drawn on top.
   const next = [...merged.values()].map(m =>
-    piece(m.l, m.w, m.sum.map(z => z / m.weight), m.weight / measure(m.l, m.l + m.w.length - 1), m.rule));
-  return { moves, pieces: fixed.concat(next) };
+    piece(m.l, m.w, [...m.parts].reduce((a, b) => b[1] > a[1] ? b : a)[0], false, m.merged));
+  next.sort((p, q) => (p.rule < 0) - (q.rule < 0));
+  return { moves, pieces: next.concat(fixed) };
 }
 
 // The pieces of f^k, computed on demand.
 function stageAt(k) {
   if (!data.stages) {
-    const halt = hexRGB(css("--halt"));
-    data.stages = [data.blocks.map(b => b.identity ? piece(b.from, b.cells, halt, 1, -1, true)
-                                                   : piece(b.from, b.cells, ruleRGB(b.rule), 1, b.rule))];
+    const bs = data.blocks.map(b => piece(b.from, b.cells, b.identity ? -1 : b.rule, b.identity));
+    data.stages = [bs.filter(p => !p.fixed).concat(bs.filter(p => p.fixed))];
   }
   const st = data.stages;
   while (st.length <= k) st.push(advance(st[st.length - 1]).pieces);
@@ -909,40 +895,36 @@ function blockAt(b, t) {
 const inside = ([x, y], [rx, ry, rw, rh]) =>
   x >= rx - 1e-9 && x <= rx + rw + 1e-9 && y >= ry - 1e-9 && y <= ry + rh + 1e-9;
 
-// Draw a piece in a rectangle.  A piece of one of the original colours that
-// is large enough on screen shows the Cantor set inside it (all digits
-// beyond the piece are allowed ones), as deep as its size allows.
-// A blended piece gets the same Cantor set as a few rectangles.
+// Draw a piece in a rectangle.  A piece that is large enough on screen shows
+// the Cantor set inside it (all digits beyond the piece are allowed ones), as
+// deep as its size allows; a small one is filled.
 function paint(v, [x, y, w, h], p) {
   const { g, X, Y, U, dpr } = v, sx = X(x), sy = Y(y + h), sw = w * U, sh = h * U;
   const dx = usefulDepth(sw * dpr, 3, 4), dy = usefulDepth(sh * dpr, 3, 4);
-  if (p.rule !== null && (dx || dy)) {
-    if (p.rule >= 0) { g.fillStyle = ruleColour(p.rule, 0.18); g.fillRect(sx, sy, sw, sh); }  // keeps tiny blocks visible
+  if (dx || dy) {
     g.drawImage(cantor(Math.max(sw, sh) * dpr > 300 ? 1024 : 256, dx, dy, p.css, p.yFirst), sx, sy, sw, sh);
-    return;
+  } else {
+    g.fillStyle = p.css;
+    g.fillRect(sx, sy, sw, sh);
   }
-  g.fillStyle = p.css;
-  const xs = cantorIntervals(dx, data.digits.elsewhere), ys = cantorIntervals(dy, p.yFirst);
-  for (const [a, aw] of xs) for (const [c, cw] of ys)
-    g.fillRect(sx + a * sw, sy + (1 - c - cw) * sh, aw * sw, cw * sh);
 }
 
 let manualT = null, mapHover = null;   // t set with the slider; text for the block under the mouse
 
 function drawMap(now) {
-  const v = mapView, { g, X, Y, U } = v, k = current;
+  const v = mapView, k = current;
   frame(v);
   const t = k === 0 ? 1 : manualT !== null ? manualT : progress(now);
   if (manualT === null) $("mapT").value = t;
   $("mapT").disabled = k === 0;
   const hide = $("hideId").checked;
-  let count, blended;
+  let count, merged;
   if (t < 1) {
     // Every piece moves with its block: the block goes from its domain to
     // its image, and the piece keeps its place inside it.
     const moves = movesInto(k), rects = new Map();
     count = moves.length;
-    blended = moves.some(m => m.p.rule === null);
+    merged = moves.some(m => m.p.merged);
     for (const m of moves) {
       if (hide && m.p.fixed) continue;
       let r = m.from;
@@ -956,19 +938,8 @@ function drawMap(now) {
   } else {
     const ps = stageAt(k);
     count = ps.length;
-    blended = ps.some(p => p.rule === null);
+    merged = ps.some(p => p.merged);
     for (const p of ps) if (!(hide && p.fixed)) paint(v, p.rect, p);
-  }
-  // Outline the halting blocks, so they stay visible once other pieces land on them.
-  if (!hide) {
-    g.strokeStyle = css("--halt");
-    g.globalAlpha = 0.7;
-    g.lineWidth = 1;
-    for (const b of data.halting) {
-      const [x, y, w, h] = b.domain;
-      g.strokeRect(X(x), Y(y + h), w * U, h * U);
-    }
-    g.globalAlpha = 1;
   }
   // The point of the orbit rides along with its block.
   const p = data.orbit[t < 1 ? k - 1 : k].point, b = t < 1 && data.blocks.find(b => inside(p, b.domain));
@@ -978,7 +949,7 @@ function drawMap(now) {
   } else dot(v, p, 4, css("--accent"));
   $("mapNote").textContent = mapHover ||
     `f applied ${k} times: ${count} pieces` +
-    (blended ? "; pieces smaller than a pixel are merged and their colours blended" : "") +
+    (merged ? "; pieces smaller than a pixel are merged and keep the colour of their largest part" : "") +
     (k === 0 ? "; step or play to apply f" : "");
 }
 

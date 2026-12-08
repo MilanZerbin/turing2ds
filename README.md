@@ -53,9 +53,9 @@ Two more pieces sit on top of the library:
     follow (halting blocks white), after as many applications of f as the
     current step. In one step every piece moves to its image. On the way its
     width is scaled by `b^(-F t)` and its height by `b^(F t)`, so the area
-    stays constant. Playing the orbit iterates f, so the colours are cut up
-    and mixed more and more. Pieces smaller than a pixel are merged and their
-    colours blended; a piece fades where f^k covers only part of it. If the
+    stays constant. Playing the orbit iterates f, so the coloured pieces are
+    cut up and scrambled more and more. Pieces smaller than a pixel are
+    merged and keep the colour of their largest part. If the
     images of two blocks overlap, f is not injective, and a warning below the
     panel says so.
 
