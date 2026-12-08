@@ -6,8 +6,10 @@
   `index.html?file=examples/moore.json` loads a file directly.
 
   Four panels, all showing the same step:
-  (a) Turing machine: the tape with the head, and the transition table.
-      Only for examples that come from a Turing machine.
+  (a) Turing machine: the tape with the head, and the transition table.  For
+      an example given as a shift computer, this is the Turing machine that
+      simulates it (Conversion.scToTM); one step of the shift computer is
+      then many steps of the machine, which are played in between.
   (b) Shift computer: the sequence with its window, the rule applied in this
       step, all rules, and the space-time diagram.
   (c) Orbit: the sequence as a point of the Cantor set in the unit square,
@@ -40,22 +42,40 @@
     }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
-         font: 14px/1.4 system-ui, sans-serif; }
-  h1 { font-size: 18px; margin: 0 0 4px; }
+  /* The page fills the window: a header, then the four panels in a 2×2 grid
+     that share the remaining height.  Long lists scroll inside their panel and
+     the canvases are the largest squares that fit.  Narrow or short windows
+     get a single scrolling column instead. */
+  html, body { height: 100%; }
+  body { margin: 0; padding: 12px 16px; background: var(--bg); color: var(--fg);
+         font: 14px/1.4 system-ui, sans-serif; display: flex; flex-direction: column; }
+  body > * { flex: none; }
+  h1 { font-size: 18px; margin: 0 0 2px; }
   h2 { font-size: 13px; font-weight: 600; margin: 0 0 8px; text-transform: uppercase;
        letter-spacing: .04em; color: var(--muted); }
-  #meta { color: var(--muted); margin-bottom: 12px; }
-  .controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 12px; }
+  #meta { color: var(--muted); margin-bottom: 8px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin-bottom: 10px; }
   .controls.small { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
   button, select, input[type=file] { font: inherit; }
   button, select { padding: 3px 10px; border: 1px solid var(--line); background: var(--panel);
                    color: var(--fg); border-radius: 4px; cursor: pointer; }
-  .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-  @media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px; min-width: 0; }
+  .grid { flex: 1 1 0; min-height: 0; display: grid; gap: 12px;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px;
+           min-width: 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .panel > * { flex: none; }
   .panel.wide { grid-column: 1 / -1; }
   .scroll { overflow: auto; }
+  .fill { flex: 1 1 0; min-height: 0; }
+  .canvasBox { flex: 1 1 0; min-height: 0; display: grid; place-items: center; }
+  @media (max-width: 900px), (max-height: 620px) {
+    html, body { height: auto; }
+    .grid { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+    .panel { overflow: visible; }
+    .fill { flex: none; max-height: 260px; }
+    .canvasBox { flex: none; height: min(calc(100vw - 54px), 80vh); }
+  }
   .mono { font: 12px/1 ui-monospace, monospace; }
   .note { color: var(--muted); font-size: 13px; margin: 6px 0; min-height: 1.4em; }
 
@@ -64,8 +84,9 @@
   .row { display: flex; width: max-content; }
   .cell { width: var(--cw); height: 26px; flex: none; display: grid; place-items: center;
           border: 1px solid var(--line); margin-left: -1px; font: 12px ui-monospace, monospace; }
-  .head { position: absolute; top: 2px; width: var(--cw); text-align: center; transition: left .25s ease;
-          font: 600 12px ui-monospace, monospace; color: var(--accent); pointer-events: none; }
+  .head { position: absolute; top: 2px; transform: translateX(-50%); text-align: center; white-space: nowrap;
+          transition: left .25s ease; font: 600 12px ui-monospace, monospace; color: var(--accent);
+          pointer-events: none; }
   .head::after { content: "▼"; display: block; line-height: 1; }
   .headbox { position: absolute; top: 25px; height: 28px; width: calc(var(--cw) + 1px);
              border: 2px solid var(--accent); transition: left .25s ease; pointer-events: none; }
@@ -73,23 +94,24 @@
             border-radius: 3px; pointer-events: none; }
   .origin { position: absolute; top: 4px; font-size: 11px; color: var(--muted); pointer-events: none; }
 
-  table.tt { border-collapse: collapse; font: 12px ui-monospace, monospace; margin-top: 8px; }
-  table.tt td, table.tt th { border: 1px solid var(--line); padding: 3px 7px; text-align: center; }
-  table.tt th { color: var(--muted); font-weight: normal; }
+  table.tt { border-collapse: collapse; font: 12px ui-monospace, monospace; }
+  table.tt td, table.tt th { border: 1px solid var(--line); padding: 3px 7px; text-align: center; white-space: nowrap; }
+  table.tt th { color: var(--muted); font-weight: normal; background: var(--panel); }
+  table.tt tr:first-child th { position: sticky; top: 0; }
   table.tt td.on, .rule.on, #diagram tr.on th { background: var(--hl); }
-  #rules { max-height: 150px; margin-top: 6px; }
+  #rules { max-height: 30%; margin-top: 6px; }
   .rule { display: flex; gap: 8px; align-items: center; padding: 1px 4px; white-space: pre; }
   .swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
   #active { font: 13px ui-monospace, monospace; margin-top: 8px; }
 
   #diagram { border-collapse: collapse; }
-  #diagramBox { max-height: 220px; margin-top: 8px; border-top: 1px solid var(--line); }
+  #diagramBox { margin-top: 8px; border-top: 1px solid var(--line); }
   #diagram td { padding: 2px 3px; text-align: center; min-width: 14px; }
   #diagram td.o { border-left: 2px solid var(--fg); }
   #diagram td.w { box-shadow: inset 0 0 0 1px var(--accent); }
   #diagram th { color: var(--muted); font-weight: normal; padding: 0 6px; text-align: right; cursor: pointer; }
 
-  canvas { width: 100%; aspect-ratio: 1; display: block; }
+  canvas { display: block; }
   #drop { border: 2px dashed var(--line); border-radius: 6px; padding: 24px; text-align: center; color: var(--muted); }
   label { white-space: nowrap; }
   input[type=range] { vertical-align: middle; width: 110px; }
@@ -104,7 +126,7 @@
   <select id="examples">
     <option value="">example…</option>
     <option>busybeaver</option><option>increment</option><option>minsky</option>
-    <option>zigzag</option><option>moore</option><option>and</option>
+    <option>zigzag</option><option>moore</option><option>and</option><option>xor</option>
   </select>
   <button id="first" title="first step">⏮</button>
   <button id="prev">◀ step</button>
@@ -121,7 +143,7 @@
     <div class="strip" id="tmStrip"><div class="row" id="tmRow"></div>
       <div class="headbox" id="tmBox"></div><div class="head" id="tmHead"></div></div>
     <div class="note" id="tmNote"></div>
-    <div class="scroll"><table class="tt" id="tmTable"></table></div>
+    <div class="scroll fill" id="tmTableBox"><table class="tt" id="tmTable"></table></div>
   </section>
 
   <section class="panel" id="scPanel">
@@ -130,12 +152,12 @@
       <div class="window" id="scWin"></div><div class="origin" id="scOrigin">0</div></div>
     <div id="active"></div>
     <div class="scroll mono" id="rules"></div>
-    <div class="scroll" id="diagramBox"><table id="diagram" class="mono"></table></div>
+    <div class="scroll fill" id="diagramBox"><table id="diagram" class="mono"></table></div>
   </section>
 
   <section class="panel">
     <h2>(c) Orbit on the Cantor square</h2>
-    <canvas id="orbit"></canvas>
+    <div class="canvasBox"><canvas id="orbit"></canvas></div>
     <div class="controls small">
       <label>Cantor depth <input type="range" id="depth" min="1" max="7" value="4"></label>
       <label>trail <input type="range" id="trail" min="0" max="30" value="6"></label>
@@ -145,7 +167,7 @@
 
   <section class="panel">
     <h2>(d) The map f on the Cantor square</h2>
-    <canvas id="map"></canvas>
+    <div class="canvasBox"><canvas id="map"></canvas></div>
     <div class="controls small">
       <button id="mapPlay">❚❚ pause</button>
       <label>t <input type="range" id="mapT" min="0" max="1" step="0.005" value="0"></label>
@@ -228,41 +250,64 @@ const cellWidth = labels => Math.max(22, 8 * Math.max(...labels.map(s => s.lengt
 
 function buildTM() {
   const tm = data.tm;
+  // Older files have no marks: then every TM step is one step of the SC.
+  tm.marks = tm.marks || tm.run.map((_, i) => i);
   $("tmStrip").style.setProperty("--cw", cellWidth(tm.symbols) + "px");
   const table = $("tmTable");
   table.innerHTML = "<tr><th></th>" + tm.symbols.map(a => `<th>read ${a}</th>`).join("") + "</tr>";
   tm.cellOf = new Map();
   for (const q of tm.states) {
     const tr = table.insertRow();
-    tr.innerHTML = `<th>q${q}</th>`;
+    tr.innerHTML = `<th>${q}</th>`;
     for (const a of tm.symbols) {
       const td = tr.insertCell();
       const e = tm.table.find(e => e.state === q && e.read === a);
-      td.textContent = e ? `${e.write} ${e.move} q${e.next}` : "halt";
+      td.textContent = e ? `${e.write} ${e.move} ${e.next}` : "halt";
       if (!e) td.style.color = "var(--muted)";
       tm.cellOf.set(q + "\u0000" + a, td);
     }
   }
 }
 
-function showTM(t) {
-  const tm = data.tm, k = Math.min(t, tm.run.length - 1), c = tm.run[k];
+// The configuration of the TM run that belongs to step t of the SC.
+const tmIndex = t => t < data.tm.marks.length ? data.tm.marks[t] : data.tm.run.length - 1;
+
+// Show configuration k of the TM run; the head moves in `ms` milliseconds.
+function showTMConfig(k, ms) {
+  const tm = data.tm, c = tm.run[k];
   const cw = cellWidth(tm.symbols), [from] = tm.cells;
   $("tmRow").innerHTML = c.cells.map(a =>
     `<div class="cell" style="background:${letterColour(a, tm.symbols, tm.blank)}">${a}</div>`).join("");
   const left = (c.head - from) * (cw - 1);
-  $("tmHead").style.left = left + "px";
+  for (const el of [$("tmHead"), $("tmBox")]) el.style.transitionDuration = ms + "ms";
+  $("tmHead").style.left = left + cw / 2 + "px";
   $("tmBox").style.left = left - 1 + "px";
-  $("tmHead").textContent = "q" + c.state;
+  $("tmHead").textContent = c.state;
   const read = c.cells[c.head - from];
   tm.cellOf.forEach(td => td.classList.remove("on"));
   const td = tm.cellOf.get(c.state + "\u0000" + read);
-  if (td) td.classList.add("on");
+  if (td) { td.classList.add("on"); scrollWithin($("tmTableBox"), td.parentElement); }
   const e = tm.table.find(e => e.state === c.state && e.read === read);
-  $("tmNote").textContent = e
-    ? `state q${c.state} reads ${read}: write ${e.write}, move ${e.move}, go to q${e.next}`
-    : `state q${c.state} reads ${read}: halted after ${k} steps`;
+  $("tmNote").textContent = `TM step ${k}: ` + (e
+    ? `${c.state} reads ${read}: write ${e.write}, move ${e.move}, go to ${e.next}`
+    : `${c.state} reads ${read}: halted`);
   scrollIntoViewX($("tmStrip"), left, cw);
+}
+
+// Show the TM at step t of the SC.  After one step forward, play the TM
+// steps in between (for a TM simulating an SC there are many).
+let tmTimer = null;
+function showTM(t, previous) {
+  clearTimeout(tmTimer);
+  const to = tmIndex(t);
+  let k = previous === t - 1 ? tmIndex(previous) : to;
+  if (to - k <= 1) return showTMConfig(to, 250);
+  const ms = Math.min(250, 0.8 * +$("speed").value / (to - k));
+  const tick = () => {
+    showTMConfig(++k, ms);
+    if (k < to) tmTimer = setTimeout(tick, ms);
+  };
+  tick();
 }
 
 // Keep a position of a horizontally scrolling strip visible.
@@ -335,9 +380,9 @@ function showSC(t, previous) {
 
 // Scroll a box vertically (only the box, not the page) so that a child is visible.
 function scrollWithin(box, child) {
-  const top = child.offsetTop - box.offsetTop;
-  if (top < box.scrollTop || top + child.offsetHeight > box.scrollTop + box.clientHeight)
-    box.scrollTop = top - box.clientHeight / 2;
+  const r = box.getBoundingClientRect(), c = child.getBoundingClientRect();
+  if (c.top < r.top || c.bottom > r.bottom)
+    box.scrollTop += c.top - r.top - (box.clientHeight - c.height) / 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -410,8 +455,12 @@ function viewBox() {
   return { x0: (x0 + x1 - side) / 2, y0: (y0 + y1 - side) / 2, side };
 }
 
+// Make a canvas the largest square that fits its box.
 function setupCanvas(cv) {
-  const dpr = window.devicePixelRatio || 1, size = cv.clientWidth;
+  const box = cv.parentElement;
+  const dpr = window.devicePixelRatio || 1;
+  const size = Math.max(50, Math.floor(Math.min(box.clientWidth, box.clientHeight)));
+  cv.style.width = cv.style.height = size + "px";
   cv.width = cv.height = Math.round(size * dpr);
   const g = cv.getContext("2d");
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -424,10 +473,15 @@ function setupCanvas(cv) {
 
 let orbitView, mapView;
 function resize() {
-  if (!data) return;
+  if (!data || $("main").hidden) return;
+  cantorCache.clear();
   orbitView = setupCanvas($("orbit"));
   mapView = setupCanvas($("map"));
 }
+// Redo the canvases whenever their boxes change size (window resized,
+// layout switched between one and two columns, …).
+const observer = new ResizeObserver(() => resize());
+for (const box of document.querySelectorAll(".canvasBox")) observer.observe(box);
 
 // Clear the canvas, draw the frame and clip to it (until the next frame).
 function frame(v) {
@@ -459,7 +513,7 @@ let stepStart = 0;  // time of the last step, for the moving point
 function drawOrbit(now) {
   const v = orbitView, { g, X, Y, U, dpr } = v;
   frame(v);
-  const px = Math.min(8192, Math.round(U * dpr)), depth = usefulDepth(px, +$("depth").value);
+  const px = Math.min(8192, Math.round(U * dpr)), depth = usefulDepth(px, +$("depth").value, 1.5);
   g.drawImage(cantor(px, depth, depth, css("--cantor"), data.digits.origin), X(0), Y(1), U, U);
 
   const accent = css("--accent"), K = +$("trail").value;
@@ -524,8 +578,10 @@ function drawMap(t) {
   const hide = $("hideId").checked;
   const draw = (b, colour) => {
     const [x, y, w, h] = blockAt(b, t);
-    const dx = usefulDepth(w * v.U, 3, 3), dy = usefulDepth(h * v.U, 3, 3);
-    g.drawImage(cantor(256, dx, dy, colour, data.digits.elsewhere), X(x), Y(y + h), w * v.U, h * v.U);
+    const pw = w * v.U * v.dpr, ph = h * v.U * v.dpr;   // size in device pixels
+    const dx = usefulDepth(pw, 3, 4), dy = usefulDepth(ph, 3, 4);
+    const px = Math.max(pw, ph) > 300 ? 1024 : 256;      // pattern resolution
+    g.drawImage(cantor(px, dx, dy, colour, data.digits.elsewhere), X(x), Y(y + h), w * v.U, h * v.U);
   };
   const grey = css("--cantor");
   if (!hide) for (const b of data.blocks) if (b.identity) draw(b, grey);
@@ -565,7 +621,7 @@ function show(t) {
   current = Math.max(0, Math.min(data.orbit.length - 1, t));
   stepStart = performance.now();
   $("stepno").textContent = current;
-  if (data.tm) showTM(current);
+  if (data.tm) showTM(current, previous);
   showSC(current, previous);
 }
 
@@ -615,7 +671,6 @@ $("mapPlay").onclick = () => {
   $("mapPlay").textContent = mapAnimating ? "❚❚ pause" : "▶ animate";
 };
 $("mapT").oninput = () => { mapAnimating = false; $("mapPlay").textContent = "▶ animate"; };
-window.onresize = resize;
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   if (e.key === "ArrowRight") show(current + 1);

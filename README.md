@@ -41,7 +41,9 @@ Two more pieces sit on top of the library:
 - `viewer/index.html`: a static page that animates an exported file. Four
   panels show the same step:
   - **(a) Turing machine:** the tape with the moving head and the transition
-    table (only for examples that come from a Turing machine).
+    table. For an example given as a shift computer, this is the machine
+    `scToTM` builds; its steps between two shift-computer steps are played
+    in between.
   - **(b) Shift computer:** the sequence with its window, the rule applied in
     this step, all rules and the space-time diagram.
   - **(c) Orbit:** the invariant Cantor set (grey, up to some depth) and the

@@ -214,6 +214,10 @@ exportJSON title sh alphabet ls sc (from, to) orb = JObj
 -- always at position 0 of the tape; here we follow the head instead, so that
 -- the tape stays put and the head moves.  Cells are numbered from the start
 -- position of the head.
+--
+-- The marks say which configurations of the run belong to the steps of the
+-- shift computer shown next to it: one per step for Moore's construction,
+-- and the start of each simulated step for 'Conversion.scToTM'.
 exportTM :: Eq a
          => (q -> String)  -- ^ how to show a state
          -> (a -> String)  -- ^ how to show a symbol
@@ -222,8 +226,9 @@ exportTM :: Eq a
          -> Int            -- ^ extra cells to show on each side
          -> TM q a
          -> [Config q a]   -- ^ the run
+         -> [Int]          -- ^ marks: indices into the run
          -> JSON
-exportTM shQ shA qs as margin tm cs = JObj
+exportTM shQ shA qs as margin tm cs marks = JObj
   [ ("states",  JArr (map (JStr . shQ) qs))
   , ("symbols", JArr (map (JStr . shA) as))
   , ("blank",   JStr (shA (blankSym tm)))
@@ -233,6 +238,7 @@ exportTM shQ shA qs as margin tm cs = JObj
                      | q <- qs, a <- as, Just (q', a', m) <- [delta tm q a] ])
   , ("cells",   JArr [JInt from, JInt to])
   , ("run",     JArr (zipWith jConfig heads cs))
+  , ("marks",   JArr (map JInt marks))
   ]
   where
     heads = scanl (+) 0 (map (maybe 0 moveOffset . move) cs)
