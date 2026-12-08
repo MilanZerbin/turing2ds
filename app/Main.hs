@@ -102,15 +102,31 @@ export input k file ex = do
         let width = length input + 8
         in exportJSON d showCell (tmAlphabet qs as) (tmToSC tm) (-width, width)
              (take (k + 1) (SC.orbit (tmToSC tm) (configToSeq (initConfig tm input))))
-             `withField` ("tm", exportTM show pure qs as 3 tm
-                                  (take (k + 1) (run tm (initConfig tm input))))
+             `withField` ("tm", exportTM (('q' :) . show) pure qs as 3 tm cs [0 .. length cs - 1])
+        where cs = take (k + 1) (run tm (initConfig tm input))
       SCExample d sc alphabet parse cells ->
-        exportJSON d pure alphabet sc cells (take (k + 1) (SC.orbit sc (parse input)))
+        exportJSON d pure alphabet sc cells (take (k + 1) (SC.orbit sc s))
+          `withField` ("tm", exportTM showPhase pure (reachable alphabet tm) alphabet 3 tm cs marks)
+        where
+          s  = parse input
+          -- the Turing machine simulating the shift computer, for k of its steps
+          tm = scToTM (blank s) sc
+          full  = run tm (seqToTMConfig s)
+          marks = take (k + 1) [ i | (i, Config (Seek 0) _) <- zip [0 ..] full ]
+          cs | length marks <= k = full                   -- halted earlier
+             | otherwise         = take (last marks + 1) full
 
 -- | Add a field to a JSON object.
 withField :: JSON -> (String, JSON) -> JSON
 withField (JObj kv) f = JObj (kv ++ [f])
 withField j _         = j
+
+-- | States of 'scToTM', in a short form.
+showPhase :: Phase Char -> String
+showPhase (Seek p)          = "seek " ++ show p
+showPhase (Reading p ws)    = "read " ++ show p ++ " " ++ reverse ws
+showPhase (Writing p xs f)  = "write " ++ show p ++ " " ++ xs ++ " " ++ show f
+showPhase (Return p)        = "return " ++ show p
 
 -- | Cells of a Turing machine's shift computer: states in angle brackets.
 showCell :: Either Int Char -> String

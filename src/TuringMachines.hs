@@ -16,6 +16,7 @@ module TuringMachines
   , initConfig
   , step
   , run
+  , reachable
   , output
   , renderConfig
   ) where
@@ -69,6 +70,17 @@ step tm (Config q t) = do
 -- finite exactly when the machine halts.
 run :: TM q a -> Config q a -> [Config q a]
 run tm c = c : maybe [] (run tm) (step tm c)
+
+-- | The states reachable from the start state, in the order they are found.
+-- Only terminates if there are finitely many.
+reachable :: Eq q => [a] -> TM q a -> [q]
+reachable symbols tm = go [startState tm] []
+  where
+    go [] seen = reverse seen
+    go (q : todo) seen
+      | q `elem` seen = go todo seen
+      | otherwise     = go (todo ++ next q) (q : seen)
+    next q = [ q' | a <- symbols, Just (q', _, _) <- [delta tm q a] ]
 
 -- | The non-blank part of the tape, read from left to right.
 output :: Eq a => Config q a -> [a]
