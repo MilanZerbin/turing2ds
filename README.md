@@ -46,13 +46,18 @@ Two more pieces sit on top of the library:
     in between.
   - **(b) Shift computer:** the sequence with its window, the rule applied in
     this step, all rules and the space-time diagram.
-  - **(c) Orbit:** the invariant Cantor set (grey, up to some depth) and the
-    current point (red) with a fading trail of the last steps.
-  - **(d) The map f:** every block moves to its image. On the way its width is
-    scaled by `b^(-F t)` and its height by `b^(F t)`, so the area stays
-    constant. Blocks are coloured by the rule they follow. If the images of
-    two blocks overlap, f is not injective, and a warning below the panel
-    says so.
+  - **(c) Orbit:** the invariant Cantor set (grey, up to some depth), its
+    halting configurations (white: the blocks on which f is the identity) and
+    the current point (red) with a fading trail of the last steps.
+  - **(d) The map f, iterated:** the blocks of f, coloured by the rule they
+    follow (halting blocks white), after as many applications of f as the
+    current step. In one step every piece moves to its image. On the way its
+    width is scaled by `b^(-F t)` and its height by `b^(F t)`, so the area
+    stays constant. Playing the orbit iterates f, so the colours are cut up
+    and mixed more and more. Pieces smaller than a pixel are merged and their
+    colours blended; a piece fades where f^k covers only part of it. If the
+    images of two blocks overlap, f is not injective, and a warning below the
+    panel says so.
 
   Panels (c) and (d) zoom to the smallest square around the invariant set.
 
@@ -124,12 +129,17 @@ python3 -m http.server -d viewer      # then open localhost:8000
 step. Controls:
 
 - `◀`/`▶` or the arrow keys step, *play* or space runs the orbit, and you can
-  click a row of the space-time diagram to jump to that step.
+  click a row of the space-time diagram to jump to that step. *speed* sets
+  the time per step; all four panels move within it.
 - In (c), *Cantor depth* sets how many levels of the Cantor set are drawn and
-  *trail* sets how many past steps are shown.
-- In (d), pause the animation and drag *t* to scrub between the blocks
-  (t = 0) and their images (t = 1). Hover over a block to see its cells and
-  its shift.
+  *trail* sets how many past steps are shown. Click on the Cantor set to
+  start a new run there: the cells fixed by the square under the mouse (as
+  deep as drawn) are the input, all other cells are blank. The viewer runs
+  the shift computer from its rules and the Turing machine from its table
+  (for at least 40 steps, or until it halts). *back to the file's input*
+  restores the loaded run.
+- In (d), drag *t* to scrub between f^(k-1) (t = 0) and f^k (t = 1). Hover
+  over a block to see its cells and its shift.
 
 ## Open points
 

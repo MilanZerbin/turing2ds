@@ -13,15 +13,21 @@
   (b) Shift computer: the sequence with its window, the rule applied in this
       step, all rules, and the space-time diagram.
   (c) Orbit: the sequence as a point of the Cantor set in the unit square,
-      with the last few steps as a fading trail.
-  (d) The map f: every block of the piecewise affine map moves to its image.
-      On the way, its width is scaled by b^(-F t) and its height by b^(F t), so
-      every intermediate picture has the same area.  (The map itself jumps
-      from t = 0 to t = 1; the motion in between only illustrates it.)
-      Only the invariant set is drawn: for a Turing machine, the valid
-      configurations (a state at position 0, tape symbols elsewhere).  The map
-      is a homeomorphism exactly when no two images overlap; otherwise a
-      warning says how many pairs do.
+      with the last few steps as a fading trail.  Halting configurations
+      (the fixed blocks of f) are white.  Clicking on the Cantor set starts a
+      new run from the sequence there; the viewer then runs the shift
+      computer (from its rules) and the Turing machine (from its table)
+      itself.
+  (d) The map f, iterated: at step k the blocks of f, coloured by their rule
+      (halting blocks white), are shown after k applications of f.  In one
+      step every piece moves to its image; on the way its width is scaled by
+      b^(-F t) and its height by b^(F t), so every intermediate picture has the
+      same area.  (The map itself jumps from t = 0 to t = 1; the motion in
+      between only illustrates it.)  Playing the orbit iterates f, and the
+      colours mix more and more.  Only the invariant set is drawn: for a
+      Turing machine, the valid configurations (a state at position 0, tape
+      symbols elsewhere).  The map is a homeomorphism exactly when no two
+      images overlap; otherwise a warning says how many pairs do.
 -->
 <html lang="en">
 <head>
@@ -33,11 +39,13 @@
     --bg: #fafaf8; --fg: #1d1d1b; --muted: #77756f; --line: #d8d6d0;
     --panel: #ffffff; --accent: #d01c1c; --hl: #fff1c2; --cantor: #c9c7c1;
     --cell0: #ffffff; --cell-l: 88%; --cell-s: 45%;
+    /* (c) and (d) are dark in both themes, so that halting blocks can be white */
+    --plot-bg: #1a1a18; --cantor: #66645e; --halt: #ffffff; --hover: #f2c94c;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
       --bg: #161614; --fg: #ecebe6; --muted: #9a988f; --line: #3a3934;
-      --panel: #1f1f1c; --accent: #ff4d4d; --hl: #4a3f1a; --cantor: #55534d;
+      --panel: #1f1f1c; --accent: #ff4d4d; --hl: #4a3f1a;
       --cell0: #262623; --cell-l: 30%; --cell-s: 35%;
     }
   }
@@ -112,6 +120,7 @@
   #diagram th { color: var(--muted); font-weight: normal; padding: 0 6px; text-align: right; cursor: pointer; }
 
   canvas { display: block; }
+  #orbit { cursor: crosshair; }
   #drop { border: 2px dashed var(--line); border-radius: 6px; padding: 24px; text-align: center; color: var(--muted); }
   label { white-space: nowrap; }
   input[type=range] { vertical-align: middle; width: 110px; }
@@ -161,19 +170,19 @@
     <div class="controls small">
       <label>Cantor depth <input type="range" id="depth" min="1" max="7" value="4"></label>
       <label>trail <input type="range" id="trail" min="0" max="30" value="6"></label>
+      <button id="fileInput" hidden>back to the file's input</button>
     </div>
     <div class="note" id="orbitNote"></div>
   </section>
 
   <section class="panel">
-    <h2>(d) The map f on the Cantor square</h2>
+    <h2>(d) The map f, iterated</h2>
     <div class="canvasBox"><canvas id="map"></canvas></div>
     <div class="controls small">
-      <button id="mapPlay">❚❚ pause</button>
-      <label>t <input type="range" id="mapT" min="0" max="1" step="0.005" value="0"></label>
-      <label><input type="checkbox" id="hideId"> hide fixed blocks</label>
+      <label>t <input type="range" id="mapT" min="0" max="1" step="0.005" value="1"></label>
+      <label><input type="checkbox" id="hideId"> hide halting blocks</label>
     </div>
-    <div class="note" id="mapNote">Hover over a block.</div>
+    <div class="note" id="mapNote"></div>
     <div class="note" id="mapWarn"></div>
   </section>
 </div>
@@ -182,6 +191,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 let data = null, current = 0, timer = null;
+let fileData = null;   // the loaded file; `data` differs from it after a click in (c)
 
 // ---------------------------------------------------------------------------
 // Colours
@@ -205,11 +215,26 @@ function mostFrequent(word) {
 }
 const ruleColour = (k, alpha = 1) => `hsl(${PALETTE[k % PALETTE.length]} 70% 50% / ${alpha})`;
 
+// The same colour as [r, g, b], for blending in (d).
+function ruleRGB(k) {
+  const h = PALETTE[k % PALETTE.length], s = 0.7, l = 0.5, a = s * Math.min(l, 1 - l);
+  const f = n => { const m = (n + h / 30) % 12; return 255 * (l - a * Math.max(-1, Math.min(m - 3, 9 - m, 1))); };
+  return [f(0), f(8), f(4)];
+}
+const hexRGB = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+
+// How long the panels take to move from one step to the next: most of the
+// time between two steps while playing.
+const moveMs = () => Math.round(0.7 * +$("speed").value);
+
 // ---------------------------------------------------------------------------
 // Loading
 
-function load(json) {
+// Load a file, or (custom = true) a run started by a click in (c).
+function load(json, custom = false) {
+  if (!custom) fileData = json;
   data = json;
+  data.custom = custom;
   data.blank = mostFrequent(data.orbit[0].cells);
   // Older files have no digits: then the invariant set is the whole square.
   if (!data.digits) {
@@ -223,11 +248,21 @@ function load(json) {
     const w = b.word.slice(data.window[0] - b.from, data.window[1] - b.from + 1).join(" ");
     b.rule = data.ruleIndex.has(w) ? data.ruleIndex.get(w) : -1;
   }
+  // For (d): letters as indices, the blocks by their cells, the window of the
+  // blocks (the same for all of them) and the halting blocks.
+  data.letter = new Map(data.alphabet.map((a, i) => [a, i]));
+  for (const b of data.blocks) b.cells = b.word.map(a => data.letter.get(a));
+  data.blockOf = new Map(data.blocks.map(b => [b.cells.join(","), b]));
+  data.blockWin = [data.blocks[0].from, data.blocks[0].from + data.blocks[0].word.length - 1];
+  data.halting = data.blocks.filter(b => b.identity);
+  data.stages = data.moves = data.limits = null;
   $("title").textContent = data.title;
   $("meta").textContent =
     `alphabet {${data.alphabet.join(", ")}}, ${n} letters, base b = ${data.base}, ` +
     `window ${data.window[0]}..${data.window[1]}, ${data.rules.length} rules, ` +
-    `${data.blocks.length} blocks, ${data.orbit.length - 1} steps`;
+    `${data.blocks.length} blocks, ${data.orbit.length - 1} steps` +
+    (custom ? " (input chosen on the Cantor set)" : "");
+  $("fileInput").hidden = !custom;
   $("steps").textContent = data.orbit.length - 1;
   $("mapWarn").textContent = !data.overlaps ? "" :
     `f is not injective: the images of ${data.overlaps} pairs of blocks overlap ` +
@@ -301,7 +336,7 @@ function showTM(t, previous) {
   clearTimeout(tmTimer);
   const to = tmIndex(t);
   let k = previous === t - 1 ? tmIndex(previous) : to;
-  if (to - k <= 1) return showTMConfig(to, 250);
+  if (to - k <= 1) return showTMConfig(to, moveMs());
   const ms = Math.min(250, 0.8 * +$("speed").value / (to - k));
   const tick = () => {
     showTMConfig(++k, ms);
@@ -364,7 +399,7 @@ function showSC(t, previous) {
   if (previous === t - 1) {
     const k = ruleAt(previous)[1], f = k < 0 ? 0 : data.rules[k].shift;
     if (f) row.animate([{ transform: `translateX(${f * (cw - 1)}px)` }, { transform: "none" }],
-                       { duration: 250, easing: "ease-out" });
+                       { duration: moveMs(), easing: "ease-out" });
   }
   const [w, k] = ruleAt(t);
   $("active").innerHTML = k < 0
@@ -475,6 +510,7 @@ let orbitView, mapView;
 function resize() {
   if (!data || $("main").hidden) return;
   cantorCache.clear();
+  data.stages = data.moves = data.limits = null;   // (d) merges pieces at pixel size
   orbitView = setupCanvas($("orbit"));
   mapView = setupCanvas($("map"));
 }
@@ -483,11 +519,14 @@ function resize() {
 const observer = new ResizeObserver(() => resize());
 for (const box of document.querySelectorAll(".canvasBox")) observer.observe(box);
 
-// Clear the canvas, draw the frame and clip to it (until the next frame).
+// Clear the canvas, draw the frame and the dark background, and clip to it
+// (until the next frame).
 function frame(v) {
   const { g, size, S, pad } = v;
   if (v.clipped) g.restore();
   g.clearRect(0, 0, size, size);
+  g.fillStyle = css("--plot-bg");
+  g.fillRect(pad, pad, S, S);
   g.strokeStyle = css("--line");
   g.lineWidth = 1;
   g.strokeRect(pad, pad, S, S);
@@ -505,21 +544,46 @@ function dot(v, [x, y], r, colour) {
   v.g.fill();
 }
 
+// Draw the part of the Cantor set inside a rectangle that fixes lx cells
+// left and ly cells right of the origin, when the whole set is drawn to
+// level `depth` in both directions.
+function cantorIn(v, [x, y, w, h], lx, ly, depth, colour) {
+  const pw = w * v.U * v.dpr, ph = h * v.U * v.dpr;
+  const yFirst = ly > 0 ? data.digits.elsewhere : data.digits.origin;
+  const px = Math.max(pw, ph) > 300 ? 1024 : 256;
+  v.g.drawImage(cantor(px, Math.max(0, depth - lx), Math.max(0, depth - ly), colour, yFirst),
+                v.X(x), v.Y(y + h), w * v.U, h * v.U);
+}
+
+// Progress (0 to 1, eased) of the move into the current step.  Only a step
+// forward by one is animated; every panel takes moveMs() for it.
+let forward = false, stepStart = 0;
+function progress(now) {
+  if (!forward) return 1;
+  const u = Math.min(1, (now - stepStart) / moveMs());
+  return u * u * (3 - 2 * u);
+}
+
 // ---------------------------------------------------------------------------
 // (c) Orbit
 
-let stepStart = 0;  // time of the last step, for the moving point
+let orbitDepth = 0, orbitHover = null;
 
 function drawOrbit(now) {
   const v = orbitView, { g, X, Y, U, dpr } = v;
   frame(v);
   const px = Math.min(8192, Math.round(U * dpr)), depth = usefulDepth(px, +$("depth").value, 1.5);
+  orbitDepth = depth;
   g.drawImage(cantor(px, depth, depth, css("--cantor"), data.digits.origin), X(0), Y(1), U, U);
+  // The halting configurations: the blocks on which f is the identity.
+  const halt = css("--halt");
+  for (const b of data.halting)
+    cantorIn(v, b.domain, -b.from, b.from + b.word.length, depth, halt);
 
   const accent = css("--accent"), K = +$("trail").value;
   const pts = data.orbit.slice(Math.max(0, current - K), current + 1).map(s => s.point);
   // While moving, the newest segment grows from the previous point.
-  const p = timer ? Math.min(1, (now - stepStart) / 300) : 1;
+  const p = progress(now);
   const lerp = (a, b) => [a[0] + p * (b[0] - a[0]), a[1] + p * (b[1] - a[1])];
   const head = pts.length > 1 ? lerp(pts[pts.length - 2], pts[pts.length - 1]) : pts[0];
 
@@ -536,24 +600,301 @@ function drawOrbit(now) {
   }
   g.globalAlpha = 1;
   dot(v, head, 5, accent);
-  $("orbitNote").textContent =
-    `point (${pts[pts.length - 1].map(z => z.toFixed(6)).join(", ")}), Cantor set to level ${depth}` +
-    (v.side < 1 ? `, showing [${v.x0.toFixed(3)}, ${(v.x0 + v.side).toFixed(3)}] × ` +
-                  `[${v.y0.toFixed(3)}, ${(v.y0 + v.side).toFixed(3)}]` : "");
+
+  if (orbitHover) {
+    const [x, y, w, h] = orbitHover.rect;
+    g.strokeStyle = css("--hover");
+    g.lineWidth = 1.5;
+    g.strokeRect(X(x) - 1, Y(y + h) - 1, w * U + 2, h * U + 2);
+    $("orbitNote").textContent = `click to start from … ${orbitHover.text} … (blank beyond)`;
+  } else {
+    $("orbitNote").textContent =
+      `point (${pts[pts.length - 1].map(z => z.toFixed(6)).join(", ")}), Cantor set to level ${depth}` +
+      (v.side < 1 ? `, showing [${v.x0.toFixed(3)}, ${(v.x0 + v.side).toFixed(3)}] × ` +
+                    `[${v.y0.toFixed(3)}, ${(v.y0 + v.side).toFixed(3)}]` : "") +
+      (data.halting.length ? "; white: halting configurations" : "") +
+      "; click to choose an input";
+  }
 }
 
 // ---------------------------------------------------------------------------
-// (d) The map f
+// Choosing an input by clicking on the Cantor set.  The point is snapped to
+// the Cantor set as drawn: its first `depth` digits in x and y (the cells
+// -depth..depth-1) are the nearest allowed ones, and all other cells are
+// blank.  The viewer then runs the shift computer from the exported rules,
+// and the Turing machine from its exported table, as Main.export does.
 
-let mapAnimating = true, mapPhase = 0, lastNow = 0;
+// The cylinder of level `depth` nearest to a point: its cells (position ->
+// letter), its rectangle and a description.
+function cylinderAt([x, y], depth) {
+  const b = data.base, cells = new Map();
+  // The allowed digit whose interval [d, d+1] is nearest to u ∈ [0, b), and
+  // the position of u inside it.
+  const pick = (u, ds) => {
+    let best = ds[0], dist = Infinity;
+    for (const d of ds) {
+      const e = Math.max(d - u, u - d - 1, 0);
+      if (e < dist) { dist = e; best = d; }
+    }
+    return [best, Math.min(1, Math.max(0, u - best))];
+  };
+  let u = x, d, x0 = 0, y0 = 0;
+  for (let i = 1; i <= depth; i++) {
+    [d, u] = pick(u * b, data.digits.elsewhere);
+    cells.set(-i, data.alphabet[d / 2]);
+    x0 += d * b ** -i;
+  }
+  u = y;
+  for (let i = 0; i < depth; i++) {
+    [d, u] = pick(u * b, i === 0 ? data.digits.origin : data.digits.elsewhere);
+    cells.set(i, data.alphabet[d / 2]);
+    y0 += d * b ** (-i - 1);
+  }
+  const at = i => cells.get(i);
+  const left = [], right = [];
+  for (let i = -depth; i < 0; i++) left.push(at(i));
+  for (let i = 0; i < depth; i++) right.push(at(i));
+  return { cells, rect: [x0, y0, b ** -depth, b ** -depth], text: `${left.join(" ")} . ${right.join(" ")}` };
+}
 
-// Smooth back-and-forth: rest at the domain, move, rest at the image, move back.
-function mapTime(phase) {
-  const s = phase % 1, ease = u => u * u * (3 - 2 * u);
-  if (s < 0.15) return 0;
-  if (s < 0.5) return ease((s - 0.15) / 0.35);
-  if (s < 0.65) return 1;
-  return 1 - ease((s - 0.65) / 0.35);
+// Whether this is the shift computer of a Turing machine (Moore's
+// construction): then only states are allowed at position 0, and they are
+// the Turing machine's states in the same order.
+const isMoore = () => data.digits.origin.join() !== data.digits.elsewhere.join();
+
+
+const cellAt = (tape, p, blank) => tape.has(p) ? tape.get(p) : blank;
+
+// A run from a sequence given by its cells (position -> letter) on a blank
+// background, in the format of Main.export: the orbit of the shift computer
+// (until a fixed point, or as many steps as in the file but at least 40) and
+// the run of its Turing machine.
+function runFrom(start) {
+  const f = fileData, tm = f.tm, blank = tm ? tm.blank : f.blank;
+  const [lo, hi] = f.window, steps = Math.max(40, f.orbit.length - 1);
+  const b = f.base, depth = Math.ceil(16 / Math.log10(b)) + 1;
+  const digit = a => 2 * f.letter.get(a);
+
+  // The shift computer.  The tape keeps absolute positions; position i of
+  // the sequence is o + i.
+  const tape = new Map(start), seqs = [], shifts = [];
+  let o = 0;
+  for (;;) {
+    seqs.push({ tape: new Map(tape), o });
+    const w = [];
+    for (let i = lo; i <= hi; i++) w.push(cellAt(tape, o + i, blank));
+    const k = f.ruleIndex.get(w.join(" "));
+    if (k === undefined || seqs.length > steps) break;
+    const r = f.rules[k];
+    r.write.forEach((a, j) => tape.set(o + lo + j, a));
+    o += r.shift;
+    shifts.push(r.shift);
+  }
+  const at = (s, i) => cellAt(s.tape, s.o + i, blank);
+  let [from, to] = f.cells;
+  for (const s of seqs)
+    for (const [p, a] of s.tape) if (a !== blank) {
+      from = Math.min(from, p - s.o - 2);
+      to = Math.max(to, p - s.o + 2);
+    }
+  from = Math.max(from, -40);
+  to = Math.min(to, 40);
+  const orbit = seqs.map(s => {
+    const cells = [];
+    for (let i = from; i <= to; i++) cells.push(at(s, i));
+    let x = 0, y = 0;
+    for (let i = 1; i <= depth; i++) x += digit(at(s, -i)) * b ** -i;
+    for (let i = 0; i < depth; i++) y += digit(at(s, i)) * b ** (-i - 1);
+    return { cells, point: [x, y] };
+  });
+  if (!tm) return Object.assign({}, f, { orbit, cells: [from, to] });
+
+  // The Turing machine: configurations with an absolute head position and
+  // the symbol at each absolute position; [tFrom, tTo] covers the heads and
+  // all non-blank cells.
+  const configs = [];
+  let marks, tFrom = 0, tTo = 0;
+  const cover = p => { tFrom = Math.min(tFrom, p); tTo = Math.max(tTo, p); };
+  if (isMoore()) {
+    // Moore's construction: the sequence … t₋₁ . q t₀ t₁ … is the machine in
+    // state q, reading t₀.  One step of the machine is one step of the shift
+    // computer, and the head moves by its shift.
+    const states = f.digits.origin.map(d => f.alphabet[d / 2]);
+    let h = 0;
+    seqs.forEach((s, k) => {
+      const head = h;
+      configs.push({ state: tm.states[states.indexOf(at(s, 0))], head,
+                     cell: p => at(s, p - head >= 0 ? p - head + 1 : p - head) });
+      cover(head);
+      for (const [p, a] of s.tape) if (a !== blank && p !== s.o)
+        cover(head + (p - s.o > 0 ? p - s.o - 1 : p - s.o));
+      h += shifts[k] || 0;
+    });
+    marks = configs.map((_, i) => i);
+  } else {
+    // Conversion.scToTM: the tape is the sequence and the machine is back in
+    // its start state after each step of the shift computer.
+    const table = new Map(tm.table.map(e => [e.state + "\u0000" + e.read, e]));
+    const q0 = tm.run[0].state, t = new Map(start);
+    let q = q0, h = 0;
+    marks = [];
+    for (const p of t.keys()) cover(p);
+    for (let i = 0; i < 20000; i++) {
+      if (q === q0) {
+        if (marks.length === seqs.length) break;
+        marks.push(configs.length);
+      }
+      const snap = new Map(t);
+      configs.push({ state: q, head: h, cell: p => cellAt(snap, p, blank) });
+      cover(h);
+      const e = table.get(q + "\u0000" + cellAt(t, h, blank));
+      if (!e) break;                                   // halted
+      t.set(h, e.write);
+      h += e.move === "R" ? 1 : e.move === "L" ? -1 : 0;
+      q = e.next;
+    }
+  }
+  tFrom -= 3;
+  tTo += 3;
+  const run = configs.map(c => {
+    const cells = [];
+    for (let p = tFrom; p <= tTo; p++) cells.push(c.cell(p));
+    return { state: c.state, head: c.head, cells };
+  });
+  return Object.assign({}, f, { orbit, cells: [from, to],
+                                tm: Object.assign({}, tm, { run, marks, cells: [tFrom, tTo] }) });
+}
+
+function startFrom(cells) {
+  load(runFrom(cells), true);
+  setPlaying(true);
+}
+
+// ---------------------------------------------------------------------------
+// (d) The map f, iterated
+//
+// At step k, (d) shows the blocks of f, each coloured by its rule (halting
+// blocks white), after k applications of f.  A piece of this picture is a
+// cylinder: the sequences with the letters w (as indices) at positions l,
+// l+1, …, and allowed letters everywhere else.  To apply f to a piece, we cut
+// it into pieces that fix the whole window of the blocks; each of these lies
+// in one block and is rewritten and shifted as that block says.
+//
+// With every step the pieces get thinner in one direction.  Once they would
+// be smaller than a pixel, we forget their outermost cells and merge the
+// pieces that become equal, blending their colours.  A piece also has a
+// coverage: the share of it that is covered by the image (in the uniform
+// measure on the invariant set).  It stays 1 while f is injective.  Where
+// images overlap it adds up, and where f^k misses part of a merged piece it
+// drops below 1 and the piece fades.
+
+// The letters (as indices) allowed at a position.
+const lettersAt = i => (i === 0 ? data.digits.origin : data.digits.elsewhere).map(d => d / 2);
+
+// The measure of the cylinder that fixes the positions l..r.
+function measure(l, r) {
+  let m = 1;
+  for (let i = l; i <= r; i++) m /= lettersAt(i).length;
+  return m;
+}
+
+// The rectangle of a cylinder.  It always fixes position -1 or 0 (or both).
+function pieceRect(l, w) {
+  const b = data.base, r = l + w.length - 1;
+  let x = 0, y = 0;
+  for (let i = -1; i >= l; i--) x += 2 * w[i - l] * b ** i;
+  for (let i = 0; i <= r; i++) y += 2 * w[i - l] * b ** (-i - 1);
+  return [x, y, b ** Math.min(0, l), b ** -Math.max(0, r + 1)];
+}
+
+// A piece with colour rgb and coverage cov.  `rule` is the rule whose colour
+// it has (-1 for halting, white), or null if its colour is blended; `fixed`
+// marks a halting block that nothing has landed on.
+function piece(l, w, rgb, cov, rule, fixed = false) {
+  const r = l + w.length - 1;
+  return { l, w, rgb, cov, rule, fixed, rect: pieceRect(l, w),
+           yFirst: r >= 0 ? data.digits.elsewhere : data.digits.origin,
+           // (the square root keeps thinly covered pieces visible)
+           css: rule === null ? `rgb(${rgb.map(Math.round).join(" ")} / ${Math.min(1, Math.sqrt(cov)).toFixed(3)})`
+              : rule < 0 ? css("--halt") : ruleColour(rule) };
+}
+
+// How many cells left and right of the origin a piece may fix: about one
+// pixel, but at least the window of the blocks and at most ~20000 pieces.
+function limits() {
+  const [bl, bh] = data.blockWin, minL = -bl, minR = bh + 1;
+  const fine = Math.floor(Math.log(mapView.U * mapView.dpr) / Math.log(data.base));
+  const no = data.digits.origin.length, ne = data.digits.elsewhere.length;
+  let L = Math.max(minL, fine), R = Math.max(minR, fine);
+  while (no * ne ** (L + R - 1) > 20000 && (L > minL || R > minR))
+    if (L > minL && (L >= R || R === minR)) L--; else R--;
+  return [L, R];
+}
+
+// Cut a piece until it fixes the window of the blocks.
+function cut(p) {
+  const [bl, bh] = data.blockWin, r = p.l + p.w.length - 1;
+  let words = [[p.l, p.w]];
+  for (let i = p.l - 1; i >= bl; i--)
+    words = words.flatMap(([l, w]) => lettersAt(i).map(a => [l - 1, [a, ...w]]));
+  for (let i = r + 1; i <= bh; i++)
+    words = words.flatMap(([l, w]) => lettersAt(i).map(a => [l, [...w, a]]));
+  return words.length === 1 ? [p] : words.map(([l, w]) => piece(l, w, p.rgb, p.cov, p.rule));
+}
+
+// One application of f: the moves (each cut piece with its block) and the
+// new pieces.
+function advance(pieces) {
+  const [bl, bh] = data.blockWin, [L, R] = data.limits || (data.limits = limits());
+  const moves = [], fixed = [], merged = new Map();
+  for (const p of pieces) {
+    if (p.fixed) { fixed.push(p); moves.push({ p, from: p.rect, block: null }); continue; }
+    for (const c of cut(p)) {
+      const B = data.blockOf.get(c.w.slice(bl - c.l, bh - c.l + 1).join(","));
+      if (!B) continue;                                  // not in the invariant set
+      moves.push({ p: c, from: c.rect, block: B });
+      let l = c.l, w = c.w;
+      if (!B.identity) {
+        const rule = data.rules[B.rule];
+        w = w.slice();
+        rule.write.forEach((a, j) => { w[data.window[0] + j - l] = data.letter.get(a); });
+        l -= rule.shift;
+      }
+      const weight = c.cov * measure(l, l + w.length - 1);
+      const dropL = Math.max(0, -l - L), dropR = Math.max(0, l + w.length - R);
+      if (dropL || dropR) { w = w.slice(dropL, w.length - dropR); l += dropL; }
+      const key = l + ":" + w.join(",");
+      const m = merged.get(key);
+      if (!m) merged.set(key, { l, w, sum: c.rgb.map(z => z * weight), weight,
+                                rule: dropL || dropR ? null : c.rule });
+      else {
+        m.sum = m.sum.map((z, i) => z + c.rgb[i] * weight);
+        m.weight += weight;
+        m.rule = null;
+      }
+    }
+  }
+  const next = [...merged.values()].map(m =>
+    piece(m.l, m.w, m.sum.map(z => z / m.weight), m.weight / measure(m.l, m.l + m.w.length - 1), m.rule));
+  return { moves, pieces: fixed.concat(next) };
+}
+
+// The pieces of f^k, computed on demand.
+function stageAt(k) {
+  if (!data.stages) {
+    const halt = hexRGB(css("--halt"));
+    data.stages = [data.blocks.map(b => b.identity ? piece(b.from, b.cells, halt, 1, -1, true)
+                                                   : piece(b.from, b.cells, ruleRGB(b.rule), 1, b.rule))];
+  }
+  const st = data.stages;
+  while (st.length <= k) st.push(advance(st[st.length - 1]).pieces);
+  return st[k];
+}
+
+// The pieces of f^(k-1), cut along the blocks, on their way to f^k.
+function movesInto(k) {
+  if (!data.moves || data.moves.k !== k) data.moves = { k, list: advance(stageAt(k - 1)).moves };
+  return data.moves.list;
 }
 
 // The rectangle of a block at time t.  The centre moves on a straight line;
@@ -568,49 +909,90 @@ function blockAt(b, t) {
 const inside = ([x, y], [rx, ry, rw, rh]) =>
   x >= rx - 1e-9 && x <= rx + rw + 1e-9 && y >= ry - 1e-9 && y <= ry + rh + 1e-9;
 
-function drawMap(t) {
-  const v = mapView, { g, X, Y } = v;
-  frame(v);
-  // The inside of a block is an affine copy of the same Cantor set (all
-  // digits beyond the window are 'elsewhere' digits), so we draw the same
-  // pattern into every block, as deep as the block's size on screen allows
-  // in each direction.  Images that overlap mean f is not injective.
-  const hide = $("hideId").checked;
-  const draw = (b, colour) => {
-    const [x, y, w, h] = blockAt(b, t);
-    const pw = w * v.U * v.dpr, ph = h * v.U * v.dpr;   // size in device pixels
-    const dx = usefulDepth(pw, 3, 4), dy = usefulDepth(ph, 3, 4);
-    const px = Math.max(pw, ph) > 300 ? 1024 : 256;      // pattern resolution
-    g.drawImage(cantor(px, dx, dy, colour, data.digits.elsewhere), X(x), Y(y + h), w * v.U, h * v.U);
-  };
-  const grey = css("--cantor");
-  if (!hide) for (const b of data.blocks) if (b.identity) draw(b, grey);
-  for (const b of data.blocks) if (!b.identity) {
-    const [x, y, w, h] = blockAt(b, t);
-    g.fillStyle = ruleColour(Math.max(0, b.rule), 0.18);   // keeps tiny blocks visible
-    g.fillRect(X(x), Y(y + h), w * v.U, h * v.U);
-    draw(b, ruleColour(Math.max(0, b.rule)));
+// Draw a piece in a rectangle.  A piece of one of the original colours that
+// is large enough on screen shows the Cantor set inside it (all digits
+// beyond the piece are allowed ones), as deep as its size allows.
+// A blended piece gets the same Cantor set as a few rectangles.
+function paint(v, [x, y, w, h], p) {
+  const { g, X, Y, U, dpr } = v, sx = X(x), sy = Y(y + h), sw = w * U, sh = h * U;
+  const dx = usefulDepth(sw * dpr, 3, 4), dy = usefulDepth(sh * dpr, 3, 4);
+  if (p.rule !== null && (dx || dy)) {
+    if (p.rule >= 0) { g.fillStyle = ruleColour(p.rule, 0.18); g.fillRect(sx, sy, sw, sh); }  // keeps tiny blocks visible
+    g.drawImage(cantor(Math.max(sw, sh) * dpr > 300 ? 1024 : 256, dx, dy, p.css, p.yFirst), sx, sy, sw, sh);
+    return;
   }
-  // The current point rides along with its block.
-  const p = data.orbit[current].point, b = data.blocks.find(b => inside(p, b.domain));
+  g.fillStyle = p.css;
+  const xs = cantorIntervals(dx, data.digits.elsewhere), ys = cantorIntervals(dy, p.yFirst);
+  for (const [a, aw] of xs) for (const [c, cw] of ys)
+    g.fillRect(sx + a * sw, sy + (1 - c - cw) * sh, aw * sw, cw * sh);
+}
+
+let manualT = null, mapHover = null;   // t set with the slider; text for the block under the mouse
+
+function drawMap(now) {
+  const v = mapView, { g, X, Y, U } = v, k = current;
+  frame(v);
+  const t = k === 0 ? 1 : manualT !== null ? manualT : progress(now);
+  if (manualT === null) $("mapT").value = t;
+  $("mapT").disabled = k === 0;
+  const hide = $("hideId").checked;
+  let count, blended;
+  if (t < 1) {
+    // Every piece moves with its block: the block goes from its domain to
+    // its image, and the piece keeps its place inside it.
+    const moves = movesInto(k), rects = new Map();
+    count = moves.length;
+    blended = moves.some(m => m.p.rule === null);
+    for (const m of moves) {
+      if (hide && m.p.fixed) continue;
+      let r = m.from;
+      if (m.block && !m.block.identity) {
+        if (!rects.has(m.block)) rects.set(m.block, blockAt(m.block, t));
+        const br = rects.get(m.block), [dx, dy, dw, dh] = m.block.domain;
+        r = [br[0] + (r[0] - dx) / dw * br[2], br[1] + (r[1] - dy) / dh * br[3], r[2] / dw * br[2], r[3] / dh * br[3]];
+      }
+      paint(v, r, m.p);
+    }
+  } else {
+    const ps = stageAt(k);
+    count = ps.length;
+    blended = ps.some(p => p.rule === null);
+    for (const p of ps) if (!(hide && p.fixed)) paint(v, p.rect, p);
+  }
+  // Outline the halting blocks, so they stay visible once other pieces land on them.
+  if (!hide) {
+    g.strokeStyle = css("--halt");
+    g.globalAlpha = 0.7;
+    g.lineWidth = 1;
+    for (const b of data.halting) {
+      const [x, y, w, h] = b.domain;
+      g.strokeRect(X(x), Y(y + h), w * U, h * U);
+    }
+    g.globalAlpha = 1;
+  }
+  // The point of the orbit rides along with its block.
+  const p = data.orbit[t < 1 ? k - 1 : k].point, b = t < 1 && data.blocks.find(b => inside(p, b.domain));
   if (b) {
     const [x, y, w, h] = blockAt(b, t), [dx, dy, dw, dh] = b.domain;
     dot(v, [x + (p[0] - dx) / dw * w, y + (p[1] - dy) / dh * h], 4, css("--accent"));
-  }
+  } else dot(v, p, 4, css("--accent"));
+  $("mapNote").textContent = mapHover ||
+    `f applied ${k} times: ${count} pieces` +
+    (blended ? "; pieces smaller than a pixel are merged and their colours blended" : "") +
+    (k === 0 ? "; step or play to apply f" : "");
 }
 
-// Hovering: describe the block under the mouse.
+// Hovering: describe the block of f under the mouse.
 $("map").onmousemove = e => {
   if (!data) return;
-  const r = e.target.getBoundingClientRect(), t = +$("mapT").value;
+  const r = e.target.getBoundingClientRect();
   const q = mapView.inv(e.clientX - r.left, e.clientY - r.top);
-  const hits = data.blocks.filter(b => !b.identity && inside(q, blockAt(b, t)));
-  const b = hits[0] || data.blocks.find(b => inside(q, blockAt(b, t)));
-  $("mapNote").textContent = !b ? "Hover over a block." :
-    `cells ${b.from}..${b.from + b.word.length - 1} = ${b.word.join(" ")}: ` +
-    (b.identity ? "f is the identity here" :
+  const b = data.blocks.find(b => inside(q, b.domain));
+  mapHover = b && `block: cells ${b.from}..${b.from + b.word.length - 1} = ${b.word.join(" ")}: ` +
+    (b.identity ? "halting, f is the identity here" :
      `rule ${b.rule}, shift F = ${b.shift}, scaled by (${data.base}^${-b.shift}, ${data.base}^${b.shift})`);
 };
+$("map").onmouseleave = () => { mapHover = null; };
 
 // ---------------------------------------------------------------------------
 // Steps and the animation loop
@@ -619,7 +1001,9 @@ function show(t) {
   if (!data) return;
   const previous = current;
   current = Math.max(0, Math.min(data.orbit.length - 1, t));
+  forward = current === previous + 1;
   stepStart = performance.now();
+  manualT = null;
   $("stepno").textContent = current;
   if (data.tm) showTM(current, previous);
   showSC(current, previous);
@@ -627,14 +1011,9 @@ function show(t) {
 
 function loop(now) {
   if (data && orbitView) {
-    if (mapAnimating) {
-      mapPhase += (now - lastNow) / 4000;
-      $("mapT").value = mapTime(mapPhase);
-    }
     drawOrbit(now);
-    drawMap(+$("mapT").value);
+    drawMap(now);
   }
-  lastNow = now;
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
@@ -653,7 +1032,7 @@ function readFile(file) {
   file.text().then(s => load(JSON.parse(s))).catch(e => alert("Could not read file: " + e));
 }
 function fetchFile(url, step = 0) {
-  fetch(url).then(r => r.json()).then(load).then(() => show(step))
+  fetch(url).then(r => r.json()).then(j => load(j)).then(() => show(step))
     .catch(e => alert(`Could not load ${url} (${e}). Over file:// use the file button instead.`));
 }
 
@@ -666,11 +1045,18 @@ $("prev").onclick = () => show(current - 1);
 $("next").onclick = () => show(current + 1);
 $("play").onclick = () => data && setPlaying(!timer);
 $("speed").oninput = () => timer && setPlaying(true);
-$("mapPlay").onclick = () => {
-  mapAnimating = !mapAnimating;
-  $("mapPlay").textContent = mapAnimating ? "❚❚ pause" : "▶ animate";
+$("mapT").oninput = () => { manualT = +$("mapT").value; };
+
+// Clicking on the Cantor set in (c) starts a run from the cylinder there.
+const orbitPoint = e => {
+  const r = e.target.getBoundingClientRect();
+  return orbitView.inv(e.clientX - r.left, e.clientY - r.top);
 };
-$("mapT").oninput = () => { mapAnimating = false; $("mapPlay").textContent = "▶ animate"; };
+$("orbit").onmousemove = e => { if (data && orbitDepth) orbitHover = cylinderAt(orbitPoint(e), orbitDepth); };
+$("orbit").onmouseleave = () => { orbitHover = null; };
+$("orbit").onclick = e => { if (data && orbitDepth) startFrom(cylinderAt(orbitPoint(e), orbitDepth).cells); };
+$("fileInput").onclick = () => fileData && load(fileData);
+
 document.addEventListener("keydown", e => {
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   if (e.key === "ArrowRight") show(current + 1);
