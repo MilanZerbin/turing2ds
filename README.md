@@ -60,25 +60,54 @@ For a binary alphabet this is the square ternary Cantor set used by Cardona et
 al. On each block (fixed cells in the window) the shift computer is a
 translation followed by `(x, y) ↦ (b^-F x, b^F y)`, so it preserves area.
 
-## How to use
+## Usage
 
-Requires GHC and cabal. On NixOS:
+### Build and test
+
+Requires GHC and cabal (on NixOS: `nix-shell -p ghc cabal-install`).
 
 ```
-nix-shell -p ghc cabal-install
 cabal build
-cabal test                                    # checks examples and both conversions
-cabal run turing2ds -- list                   # list examples
-cabal run turing2ds -- tm increment 1011      # run a Turing machine
-cabal run turing2ds -- sc busybeaver ""       # the same machine as a shift computer
-cabal run turing2ds -- sc and 1011,1101 10    # a shift computer computing bitwise AND
-cabal run turing2ds -- export moore 0110.1011 40 moore.json
+cabal test        # checks the examples and both conversions
+cabal repl        # explore the library in GHCi
 ```
 
-Open `viewer/index.html` in a browser and load the JSON file. Some exported
-examples are in `viewer/examples/`; to pick them from the menu, serve the
-folder with `python3 -m http.server -d viewer` and open
-`localhost:8000/?file=examples/busybeaver.json`. Arrow keys step, space plays. To explore in GHCi, run `cabal repl`.
+### Command line
+
+```
+cabal run turing2ds -- list                          # list the examples
+cabal run turing2ds -- tm NAME INPUT [STEPS]         # run a Turing machine
+cabal run turing2ds -- sc NAME INPUT [STEPS]         # run a shift computer (TMs via Moore's construction)
+cabal run turing2ds -- export NAME INPUT STEPS FILE  # write JSON for the viewer
+```
+
+For example:
+
+```
+cabal run turing2ds -- tm increment 1011
+cabal run turing2ds -- sc and 1011,1101 10
+cabal run turing2ds -- export busybeaver "" 16 bb.json
+```
+
+### Viewer
+
+Open `viewer/index.html` in a browser and load an exported JSON file (file
+button or drag and drop). To use the example menu, serve the folder over HTTP:
+
+```
+python3 -m http.server -d viewer      # then open localhost:8000
+```
+
+`localhost:8000/?file=examples/minsky.json&step=30` opens a file at a given
+step. Controls:
+
+- `◀`/`▶` or the arrow keys step, *play* or space runs the orbit, and you can
+  click a row of the space-time diagram to jump to that step.
+- In (c), *Cantor depth* sets how many levels of the Cantor set are drawn and
+  *trail* sets how many past steps are shown.
+- In (d), pause the animation and drag *t* to scrub between the blocks
+  (t = 0) and their images (t = 1). Hover over a block to see its cells and
+  its shift.
 
 ## Open points
 
